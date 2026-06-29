@@ -1,54 +1,7 @@
 /**
- * Purchase create page (task 6.3, Phase 6).
- *
- * Admin-only entry point for the `purchase:create` channel
- * (`PurchaseService.create` in main, Phase 6 task 6.2). The renderer
- * surface mirrors the service's `PurchaseInput` request shape:
- *
- *   - `supplierId`  — picked via a debounced typeahead over
- *                     `suppliers:list` with `search` + `pageSize: 20`.
- *                     Required. Once selected, the input collapses to
- *                     a card with a "Change" affordance.
- *   - `invoiceNo`   — optional free-text, trimmed and length-capped at
- *                     50 client-side. Empty → `null` on the wire so the
- *                     persisted column matches the schema default.
- *   - `items[]`     — at least one line. Each line carries:
- *                       * `productId` (typeahead via `products:list`),
- *                       * `quantity`  (integer ≥ 1),
- *                       * `unitBuyPrice` (string field; raw user input
- *                         forwarded verbatim — `'12.50'` stays `'12.50'`
- *                         because the wire format is `Prisma.Decimal`-
- *                         compatible string and any client-side
- *                         normalization risks losing precision).
- *
- * Server-error mapping (`PurchaseService.create` envelopes):
- *
- *   - `VALIDATION { field }`            → inline next to the offending
- *     input. The `field` shape is either `<top-level>` (e.g.
- *     `'supplierId'`, `'invoiceNo'`, `'items'`) or
- *     `'items[N].<key>'` for a per-line field. The latter is parsed
- *     into `{ index, field }` so the line at row `N` highlights
- *     exactly the offending input.
- *   - `VALIDATION` with no `field`       → page-level alert region.
- *   - `FK_VIOLATION`                    → page-level alert with the
- *     "supplier or product not found — please refresh and try again."
- *     copy. The service maps both `P2003` (FK violation on supplier or
- *     product FK) and `P2025` (record-not-found while reading the
- *     inventory row inside `applyMovement`) to this code, so we treat
- *     them uniformly without branching.
- *   - `INTERNAL` / `UNAUTHENTICATED`    → surfaced as toasts by the
- *     `useApi()` wrapper; the form re-displays the envelope code +
- *     message in the alert region too so the user has something to
- *     read.
- *
- * Successful submit:
- *
- *   - Clears every form field (supplier, invoice, items).
- *   - Renders an aria-live success indicator carrying the new
- *     `purchaseId`. Real navigation lands with the route tree (task
- *     13.1); for now the success banner is the confirmation surface.
- *
- * Validates: Requirements 5.1, 5.2, 5.3.
+ * Purchase create page: supplier picker, invoice number, and a
+ * multi-line item editor wired to `purchase:create`. Validates:
+ * Requirements 5.1, 5.2, 5.3.
  */
 
 import {
@@ -57,10 +10,20 @@ import {
   useId,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type ReactElement,
 } from 'react';
 
+import {
+  Alert,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  PageHeader,
+} from '@renderer/components/ui';
+import { formatMoney, useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 
 import type {
@@ -74,30 +37,31 @@ import type { ErrorEnvelope } from '@shared/result';
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Debounce window for the supplier and product typeaheads. Mirrors
- *  AdjustPage / MovementsBrowserPage / `usePaginatedList`. */
+/** Debounce window for the supplier and product typeaheads. */
 const SEARCH_DEBOUNCE_MS = 250;
 
 /** Bound on the typeahead result list so the dropdown stays bounded. */
 const SEARCH_PAGE_SIZE = 20;
 
-/** Application-level bound on the optional `invoiceNo` field. Mirrors
- *  the server-side bound in `purchase.service.ts` so the renderer
- *  surfaces the rejection inline before round-tripping. */
+/** Application-level bound on the optional `invoiceNo` field. */
 const INVOICE_NO_MAX = 50;
+
+/** Shared style for a full-width, left-aligned typeahead result button. */
+const typeaheadOptionStyle: CSSProperties = {
+  display: 'block',
+  width: '100%',
+  textAlign: 'left',
+  padding: 'var(--space-2) var(--space-3)',
+  background: 'transparent',
+  border: 'none',
+  borderBottom: '1px solid var(--color-border)',
+  cursor: 'pointer',
+};
 
 // ---------------------------------------------------------------------------
 // Item line state
 // ---------------------------------------------------------------------------
 
-/**
- * Per-line state owned by the parent form. Each line carries its own
- * stable `key` (used as the React `key` so removing a middle line
- * doesn't shift identity) plus the editable values. The product
- * typeahead's transient state (query, debounced query, results) is
- * encapsulated inside the line component so the parent does not need
- * to track it across all lines.
- */
 interface LineState {
   readonly key: string;
   readonly product: ProductDTO | null;
@@ -105,11 +69,6 @@ interface LineState {
   readonly unitBuyPrice: string;
 }
 
-/**
- * Build a fresh empty line. The `key` is opaque — only React reads it
- * — so a monotonic counter is sufficient and avoids depending on
- * `crypto.randomUUID()` (not guaranteed across Node versions in jsdom).
- */
 function makeBlankLine(key: string): LineState {
   return { key, product: null, quantity: '1', unitBuyPrice: '' };
 }
@@ -181,22 +140,12 @@ function canSubmit(opts: {
 // Server-error parsing
 // ---------------------------------------------------------------------------
 
-/**
- * Parsed shape of a `VALIDATION { field }` envelope. The service writes
- * either a top-level field name (`'supplierId'`, `'invoiceNo'`, `'items'`)
- * or an indexed per-item field (`'items[N].productId'` /
- * `'items[N].quantity'` / `'items[N].unitBuyPrice'`).
- */
 type ValidationField =
   | { kind: 'top'; field: string }
   | { kind: 'item'; index: number; field: string };
 
-/**
- * Pull the `field` discriminator out of an `ErrorEnvelope`, classifying
- * it as either top-level (e.g. `'supplierId'`, `'invoiceNo'`, `'items'`)
- * or per-item (`'items[N].<key>'`). Returns `null` for envelopes that
- * are not VALIDATION or that omit `details.field`.
- */
+/** Pull the `field` discriminator out of an `ErrorEnvelope`, classifying
+ *  it as either top-level or per-item (`'items[N].<key>'`). */
 function readValidationField(error: ErrorEnvelope | null): ValidationField | null {
   if (error === null) return null;
   if (error.code !== 'VALIDATION') return null;
@@ -217,12 +166,7 @@ function readValidationField(error: ErrorEnvelope | null): ValidationField | nul
 // ---------------------------------------------------------------------------
 
 export interface PurchaseCreatePageProps {
-  /**
-   * Optional callback fired after a successful submit. Receives the
-   * new `purchaseId` so a parent (e.g. the upcoming router in task
-   * 13.1) can refresh the recent-purchases list or navigate to the
-   * detail screen.
-   */
+  /** Optional callback fired after a successful submit with the new id. */
   readonly onCreated?: (purchaseId: string) => void;
 }
 
@@ -234,12 +178,10 @@ export function PurchaseCreatePage(
   { onCreated }: PurchaseCreatePageProps = {},
 ): ReactElement {
   const api = useApi();
+  const t = useT();
   const idPrefix = useId();
 
   // ----- Stable line-key counter -----------------------------------------
-  // React needs each row's key to be stable across re-renders and unique
-  // within the list. A monotonic counter held in a ref is sufficient:
-  // removing a middle line never shifts a sibling's key.
   const lineKeyCounter = useRef(0);
   const nextLineKey = useCallback((): string => {
     lineKeyCounter.current += 1;
@@ -260,7 +202,7 @@ export function PurchaseCreatePage(
   const [supplierResults, setSupplierResults] = useState<readonly SupplierDTO[]>([]);
   const [isSearchingSupplier, setIsSearchingSupplier] = useState(false);
 
-  // Debounce supplier search (mirrors AdjustPage / `usePaginatedList`).
+  // Debounce supplier search.
   useEffect(() => {
     if (supplierQuery === debouncedSupplierQuery) return undefined;
     const handle = setTimeout(() => {
@@ -271,9 +213,8 @@ export function PurchaseCreatePage(
     };
   }, [supplierQuery, debouncedSupplierQuery]);
 
-  // Run the supplier search against `suppliers:list` once the
-  // debounced query settles. Skip when a supplier is already selected
-  // (the input is hidden in that branch) or the query is empty.
+  // Run the supplier search against `suppliers:list` once the debounced
+  // query settles. Skip when a supplier is selected or the query is empty.
   useEffect(() => {
     if (supplier !== null) return undefined;
     const trimmed = debouncedSupplierQuery.trim();
@@ -367,8 +308,6 @@ export function PurchaseCreatePage(
         supplierId: supplier.id,
         invoiceNo: trimmedInvoice === '' ? null : trimmedInvoice,
         items: lines.map((line) => ({
-          // The `product === null` branch is excluded by `submitAllowed`
-          // above, but TypeScript needs a non-null assertion here.
           productId: line.product?.id ?? '',
           quantity: Number.parseInt(line.quantity.trim(), 10),
           unitBuyPrice: line.unitBuyPrice.trim(),
@@ -384,7 +323,6 @@ export function PurchaseCreatePage(
           const result = await api['purchase:create'](payload);
           if (result.ok) {
             const purchaseId = result.value.purchaseId;
-            // Clear the form so the next purchase starts fresh.
             setSupplier(null);
             setInvoiceNo('');
             setLines([]);
@@ -408,37 +346,27 @@ export function PurchaseCreatePage(
   const validationField = readValidationField(serverError);
   const isFkViolation = serverError !== null && serverError.code === 'FK_VIOLATION';
 
-  // Does the page-level banner have anything to show? Per-field
-  // VALIDATION envelopes are rendered inline; everything else falls
-  // through to the banner.
   const showPageBanner =
     serverError !== null &&
     validationField?.kind !== 'item' &&
     validationField?.kind !== 'top';
 
+  const invoiceInvalid =
+    validationField?.kind === 'top' && validationField.field === 'invoiceNo';
+
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '54rem',
-        margin: '0 auto',
-      }}
-    >
-      <h1 style={{ marginBottom: '0.5rem' }}>New purchase</h1>
-      <p style={{ marginTop: 0, marginBottom: '1.25rem', color: '#555' }}>
-        Record a purchase invoice. Stock is incremented atomically when the
-        purchase is saved.
-      </p>
+    <main data-testid="purchase-create-page" className="page">
+      <PageHeader title={t('purchases.title')} subtitle={t('purchases.subtitle')} />
 
       <form onSubmit={handleSubmit} noValidate>
         {/* Supplier picker ----------------------------------------- */}
-        <section style={{ marginBottom: '1.25rem' }}>
+        <section style={{ marginBottom: 'var(--space-5)' }}>
           <label
             htmlFor={`${idPrefix}-supplier-search`}
-            style={{ display: 'block', marginBottom: '0.25rem' }}
+            className="field__label"
+            style={{ display: 'block', marginBottom: 'var(--space-2)' }}
           >
-            Supplier <span aria-hidden="true">*</span>
+            {t('purchases.supplier')} <span aria-hidden="true">*</span>
           </label>
           {supplier === null ? (
             <SupplierTypeahead
@@ -460,68 +388,55 @@ export function PurchaseCreatePage(
         </section>
 
         {/* Invoice number ------------------------------------------ */}
-        <section style={{ marginBottom: '1.25rem' }}>
-          <label
-            htmlFor={`${idPrefix}-invoice-no`}
-            style={{ display: 'block', marginBottom: '0.25rem' }}
-          >
-            Invoice number (optional)
-          </label>
-          <input
-            id={`${idPrefix}-invoice-no`}
-            data-testid="purchase-create-invoice-no"
-            type="text"
-            value={invoiceNo}
-            maxLength={INVOICE_NO_MAX}
-            onChange={(e) => {
-              setInvoiceNo(e.target.value);
-              setServerError(null);
-            }}
-            aria-invalid={
-              validationField?.kind === 'top' && validationField.field === 'invoiceNo'
-                ? true
-                : undefined
-            }
-            aria-describedby={
-              validationField?.kind === 'top' && validationField.field === 'invoiceNo'
-                ? `${idPrefix}-invoice-no-error`
-                : undefined
-            }
-            style={{
-              width: '100%',
-              padding: '0.5rem',
-              boxSizing: 'border-box',
-            }}
-          />
-          {validationField?.kind === 'top' && validationField.field === 'invoiceNo' ? (
-            <FieldError
-              id={`${idPrefix}-invoice-no-error`}
-              testId="purchase-create-invoice-no-error"
-            >
-              {serverError?.message ?? 'Invalid invoice number.'}
-            </FieldError>
-          ) : null}
+        <section style={{ marginBottom: 'var(--space-5)' }}>
+          <Field label={t('purchases.invoiceNo')} htmlFor={`${idPrefix}-invoice-no`} optional>
+            <Input
+              id={`${idPrefix}-invoice-no`}
+              data-testid="purchase-create-invoice-no"
+              type="text"
+              value={invoiceNo}
+              maxLength={INVOICE_NO_MAX}
+              invalid={invoiceInvalid}
+              onChange={(e) => {
+                setInvoiceNo(e.target.value);
+                setServerError(null);
+              }}
+              aria-invalid={invoiceInvalid ? true : undefined}
+              aria-describedby={
+                invoiceInvalid ? `${idPrefix}-invoice-no-error` : undefined
+              }
+            />
+            {invoiceInvalid ? (
+              <FieldError
+                id={`${idPrefix}-invoice-no-error`}
+                testId="purchase-create-invoice-no-error"
+              >
+                {serverError?.message ?? 'Invalid invoice number.'}
+              </FieldError>
+            ) : null}
+          </Field>
         </section>
 
         {/* Items ---------------------------------------------------- */}
-        <section style={{ marginBottom: '1rem' }}>
+        <section style={{ marginBottom: 'var(--space-4)' }}>
           <header
             style={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              marginBottom: '0.5rem',
+              marginBottom: 'var(--space-3)',
             }}
           >
-            <h2 style={{ margin: 0, fontSize: '1.125rem' }}>Items</h2>
-            <button
+            <h2 style={{ fontSize: 'var(--text-lg)' }}>{t('purchases.items')}</h2>
+            <Button
               type="button"
+              variant="secondary"
+              size="sm"
               onClick={addLine}
               data-testid="purchase-create-add-line"
-              style={{ padding: '0.375rem 0.75rem' }}
             >
               Add line
-            </button>
+            </Button>
           </header>
 
           {validationField?.kind === 'top' && validationField.field === 'items' ? (
@@ -534,118 +449,91 @@ export function PurchaseCreatePage(
           ) : null}
 
           {lines.length === 0 ? (
-            <div
-              data-testid="purchase-create-no-lines"
-              style={{
-                padding: '1.25rem',
-                textAlign: 'center',
-                color: '#666',
-                border: '1px dashed #ccc',
-                borderRadius: 4,
-              }}
-            >
-              No lines yet. Click &ldquo;Add line&rdquo; to start.
+            <div data-testid="purchase-create-no-lines">
+              <EmptyState title="No lines yet. Click “Add line” to start." />
             </div>
           ) : (
-            <div
-              role="table"
-              data-testid="purchase-create-lines-table"
-              style={{
-                border: '1px solid #ddd',
-                borderRadius: 4,
-                overflow: 'hidden',
-              }}
-            >
-              <LineTableHeader />
-              {lines.map((line, index) => (
-                <PurchaseLineRow
-                  key={line.key}
-                  index={index}
-                  line={line}
-                  onProductChange={(p) => {
-                    setLineProduct(index, p);
-                  }}
-                  onQuantityChange={(v) => {
-                    setLineQuantity(index, v);
-                  }}
-                  onUnitBuyPriceChange={(v) => {
-                    setLineUnitBuyPrice(index, v);
-                  }}
-                  onRemove={() => {
-                    removeLine(index);
-                  }}
-                  validationField={
-                    validationField?.kind === 'item' && validationField.index === index
-                      ? validationField.field
-                      : null
-                  }
-                  validationMessage={
-                    validationField?.kind === 'item' && validationField.index === index
-                      ? (serverError?.message ?? null)
-                      : null
-                  }
-                />
-              ))}
-            </div>
+            <table className="table" data-testid="purchase-create-lines-table">
+              <thead>
+                <LineTableHeader />
+              </thead>
+              <tbody>
+                {lines.map((line, index) => (
+                  <PurchaseLineRow
+                    key={line.key}
+                    index={index}
+                    line={line}
+                    onProductChange={(p) => {
+                      setLineProduct(index, p);
+                    }}
+                    onQuantityChange={(v) => {
+                      setLineQuantity(index, v);
+                    }}
+                    onUnitBuyPriceChange={(v) => {
+                      setLineUnitBuyPrice(index, v);
+                    }}
+                    onRemove={() => {
+                      removeLine(index);
+                    }}
+                    validationField={
+                      validationField?.kind === 'item' && validationField.index === index
+                        ? validationField.field
+                        : null
+                    }
+                    validationMessage={
+                      validationField?.kind === 'item' && validationField.index === index
+                        ? (serverError?.message ?? null)
+                        : null
+                    }
+                  />
+                ))}
+              </tbody>
+            </table>
           )}
         </section>
 
         {/* Footer: grand total + submit ---------------------------- */}
         <footer
+          className="card"
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '1rem',
-            marginTop: '1.5rem',
-            padding: '0.75rem 1rem',
-            background: '#f7f7f7',
-            border: '1px solid #ddd',
-            borderRadius: 4,
+            gap: 'var(--space-4)',
+            marginTop: 'var(--space-6)',
+            padding: 'var(--space-3) var(--space-4)',
           }}
         >
           <div>
-            <span style={{ color: '#555' }}>Total: </span>
+            <span style={{ color: 'var(--color-muted)' }}>{t('common.total')}: </span>
             <strong
               data-testid="purchase-create-grand-total"
               style={{ fontVariantNumeric: 'tabular-nums' }}
             >
-              {computeGrandTotal(lines)}
+              {formatMoney(computeGrandTotal(lines))}
             </strong>
           </div>
-          <button
+          <Button
             type="submit"
             disabled={!submitAllowed}
+            loading={submitting}
             data-testid="purchase-create-submit"
-            style={{
-              padding: '0.625rem 1.25rem',
-              cursor: submitAllowed ? 'pointer' : 'not-allowed',
-            }}
           >
-            {submitting ? 'Saving…' : 'Save purchase'}
-          </button>
+            {submitting ? t('common.saving') : 'Save purchase'}
+          </Button>
         </footer>
 
         {/* Page-level banner --------------------------------------- */}
         {showPageBanner && serverError !== null ? (
           <div
-            role="alert"
             data-testid="purchase-create-banner"
-            style={{
-              marginTop: '1rem',
-              padding: '0.75rem',
-              border: '1px solid #c33',
-              color: '#c33',
-              background: '#fff5f5',
-              borderRadius: 4,
-            }}
+            style={{ marginTop: 'var(--space-4)' }}
           >
-            <strong>{serverError.code}</strong>
-            <div>
+            <Alert tone="danger" title={serverError.code}>
               {isFkViolation
                 ? 'Supplier or product not found — please refresh and try again.'
                 : serverError.message}
-            </div>
+            </Alert>
           </div>
         ) : null}
 
@@ -655,20 +543,14 @@ export function PurchaseCreatePage(
             role="status"
             aria-live="polite"
             data-testid="purchase-create-success"
-            style={{
-              marginTop: '1rem',
-              padding: '0.75rem',
-              border: '1px solid #2a8',
-              color: '#1a6',
-              background: '#f3fff7',
-              borderRadius: 4,
-            }}
+            className="alert alert--success"
+            style={{ marginTop: 'var(--space-4)' }}
           >
-            <strong>Purchase recorded</strong>
-            <div>
+            <span className="alert__title">Purchase recorded</span>
+            <span>
               Purchase ID:{' '}
               <span data-testid="purchase-create-success-id">{success.purchaseId}</span>
-            </div>
+            </span>
           </div>
         ) : null}
       </form>
@@ -703,19 +585,19 @@ function SupplierTypeahead({
   const showResults = query.trim().length > 0;
   return (
     <div>
-      <input
+      <Input
         id={inputId}
         data-testid="purchase-create-supplier-search"
         type="search"
         autoComplete="off"
         placeholder="Search suppliers by name"
         value={query}
+        invalid={error !== null}
         onChange={(e) => {
           onQueryChange(e.target.value);
         }}
         aria-invalid={error !== null || undefined}
         aria-describedby={errorId}
-        style={{ width: '100%', padding: '0.5rem', boxSizing: 'border-box' }}
       />
       {error !== null ? (
         <FieldError
@@ -730,21 +612,19 @@ function SupplierTypeahead({
           role="listbox"
           aria-label="Supplier search results"
           data-testid="purchase-create-supplier-results"
+          className="card"
           style={{
             listStyle: 'none',
-            margin: '0.25rem 0 0',
+            margin: 'var(--space-1) 0 0',
             padding: 0,
-            border: '1px solid #ddd',
-            borderRadius: 4,
             maxHeight: '14rem',
             overflowY: 'auto',
-            background: '#fff',
           }}
         >
           {isSearching && results.length === 0 ? (
             <li
               data-testid="purchase-create-supplier-results-loading"
-              style={{ padding: '0.5rem 0.75rem', color: '#777' }}
+              style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
               Searching…
             </li>
@@ -752,7 +632,7 @@ function SupplierTypeahead({
           {!isSearching && results.length === 0 ? (
             <li
               data-testid="purchase-create-supplier-results-empty"
-              style={{ padding: '0.5rem 0.75rem', color: '#777' }}
+              style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
               No matching suppliers.
             </li>
@@ -765,20 +645,11 @@ function SupplierTypeahead({
                 onClick={() => {
                   onSelect(s);
                 }}
-                style={{
-                  display: 'block',
-                  width: '100%',
-                  textAlign: 'left',
-                  padding: '0.5rem 0.75rem',
-                  background: 'transparent',
-                  border: 'none',
-                  borderBottom: '1px solid #eee',
-                  cursor: 'pointer',
-                }}
+                style={typeaheadOptionStyle}
               >
                 <strong>{s.name}</strong>
                 {s.phone !== null ? (
-                  <span style={{ color: '#777', marginLeft: '0.5rem' }}>
+                  <span style={{ color: 'var(--color-muted)', marginLeft: 'var(--space-2)' }}>
                     {s.phone}
                   </span>
                 ) : null}
@@ -803,15 +674,13 @@ function SelectedSupplierCard({
   return (
     <div
       data-testid="purchase-create-supplier-selected"
+      className="card"
       style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
-        border: '1px solid #cde',
-        background: '#f3f8ff',
-        borderRadius: 4,
+        gap: 'var(--space-2)',
+        padding: 'var(--space-2) var(--space-3)',
       }}
     >
       <div>
@@ -819,17 +688,20 @@ function SelectedSupplierCard({
           {supplier.name}
         </strong>
         {supplier.phone !== null ? (
-          <div style={{ color: '#555', fontSize: '0.875rem' }}>{supplier.phone}</div>
+          <div style={{ color: 'var(--color-muted)', fontSize: 'var(--text-sm)' }}>
+            {supplier.phone}
+          </div>
         ) : null}
       </div>
-      <button
+      <Button
         type="button"
+        variant="secondary"
+        size="sm"
         onClick={onClear}
         data-testid="purchase-create-supplier-clear"
-        style={{ padding: '0.25rem 0.5rem' }}
       >
         Change
-      </button>
+      </Button>
     </div>
   );
 }
@@ -853,25 +725,13 @@ interface PurchaseLineRowProps {
 
 function LineTableHeader(): ReactElement {
   return (
-    <div
-      role="row"
-      data-testid="purchase-create-lines-header"
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '1fr 6rem 8rem 8rem 4rem',
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
-        fontWeight: 600,
-        background: '#f7f7f7',
-        borderBottom: '1px solid #ddd',
-      }}
-    >
-      <span>Product</span>
-      <span style={{ textAlign: 'right' }}>Quantity</span>
-      <span style={{ textAlign: 'right' }}>Unit buy price</span>
-      <span style={{ textAlign: 'right' }}>Line total</span>
-      <span></span>
-    </div>
+    <tr data-testid="purchase-create-lines-header">
+      <th>Product</th>
+      <th className="table__num">Quantity</th>
+      <th className="table__num">Unit buy price</th>
+      <th className="table__num">Line total</th>
+      <th aria-hidden="true" />
+    </tr>
   );
 }
 
@@ -886,6 +746,7 @@ function PurchaseLineRow({
   validationMessage,
 }: PurchaseLineRowProps): ReactElement {
   const api = useApi();
+  const t = useT();
 
   // ----- Product typeahead state (local to this line) -------------------
   const [query, setQuery] = useState('');
@@ -951,64 +812,50 @@ function PurchaseLineRow({
   const productInvalid =
     validationField === 'productId' && line.product === null;
 
+  const quantityVisualInvalid =
+    validationField === 'quantity' ||
+    (line.quantity !== '' && !isQuantityValid(line.quantity));
+  const priceVisualInvalid = priceInvalid && line.unitBuyPrice !== '';
+
   return (
-    <div
-      role="row"
-      data-testid={`purchase-create-line-${String(index)}`}
-      data-line-index={index}
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '1fr 6rem 8rem 8rem 4rem',
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
-        borderBottom: '1px solid #eee',
-        alignItems: 'start',
-      }}
-    >
+    <tr data-testid={`purchase-create-line-${String(index)}`} data-line-index={index}>
       {/* Product picker */}
-      <div>
+      <td>
         {line.product === null ? (
           <div>
-            <input
+            <Input
               data-testid={`purchase-create-line-${String(index)}-product-search`}
               type="search"
               autoComplete="off"
-              placeholder="Search by name or SKU"
+              placeholder={t('products.searchPlaceholder')}
               value={query}
+              invalid={productInvalid}
               onChange={(e) => {
                 setQuery(e.target.value);
               }}
               aria-invalid={productInvalid || undefined}
-              style={{
-                width: '100%',
-                padding: '0.375rem',
-                boxSizing: 'border-box',
-                borderColor: productInvalid ? '#c33' : undefined,
-              }}
             />
             {showResults ? (
               <ul
                 role="listbox"
                 aria-label="Product search results"
                 data-testid={`purchase-create-line-${String(index)}-product-results`}
+                className="card"
                 style={{
                   listStyle: 'none',
-                  margin: '0.25rem 0 0',
+                  margin: 'var(--space-1) 0 0',
                   padding: 0,
-                  border: '1px solid #ddd',
-                  borderRadius: 4,
                   maxHeight: '12rem',
                   overflowY: 'auto',
-                  background: '#fff',
                 }}
               >
                 {isSearching && results.length === 0 ? (
-                  <li style={{ padding: '0.375rem 0.5rem', color: '#777' }}>
+                  <li style={{ padding: 'var(--space-2) var(--space-2)', color: 'var(--color-muted)' }}>
                     Searching…
                   </li>
                 ) : null}
                 {!isSearching && results.length === 0 ? (
-                  <li style={{ padding: '0.375rem 0.5rem', color: '#777' }}>
+                  <li style={{ padding: 'var(--space-2) var(--space-2)', color: 'var(--color-muted)' }}>
                     No matching products.
                   </li>
                 ) : null}
@@ -1020,19 +867,10 @@ function PurchaseLineRow({
                       onClick={() => {
                         handleSelect(p);
                       }}
-                      style={{
-                        display: 'block',
-                        width: '100%',
-                        textAlign: 'left',
-                        padding: '0.375rem 0.5rem',
-                        background: 'transparent',
-                        border: 'none',
-                        borderBottom: '1px solid #eee',
-                        cursor: 'pointer',
-                      }}
+                      style={typeaheadOptionStyle}
                     >
                       <strong>{p.name}</strong>
-                      <span style={{ color: '#777', marginLeft: '0.375rem' }}>
+                      <span style={{ color: 'var(--color-muted)', marginLeft: 'var(--space-2)' }}>
                         {p.sku}
                       </span>
                     </button>
@@ -1056,57 +894,45 @@ function PurchaseLineRow({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: '0.5rem',
-              padding: '0.375rem 0.5rem',
-              border: '1px solid #cde',
-              background: '#f3f8ff',
-              borderRadius: 4,
+              gap: 'var(--space-2)',
+              padding: 'var(--space-2) var(--space-2)',
+              border: '1px solid var(--color-border)',
+              background: 'var(--color-surface)',
+              borderRadius: 'var(--radius)',
             }}
           >
             <div>
               <strong>{line.product.name}</strong>
-              <span style={{ color: '#777', marginLeft: '0.375rem' }}>
+              <span style={{ color: 'var(--color-muted)', marginLeft: 'var(--space-2)' }}>
                 {line.product.sku}
               </span>
             </div>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               onClick={handleClearProduct}
               data-testid={`purchase-create-line-${String(index)}-product-clear`}
-              style={{ padding: '0.125rem 0.5rem' }}
             >
               Change
-            </button>
+            </Button>
           </div>
         )}
-      </div>
+      </td>
 
       {/* Quantity */}
-      <div>
-        <input
+      <td className="table__num">
+        <Input
           data-testid={`purchase-create-line-${String(index)}-quantity`}
           type="text"
           inputMode="numeric"
           value={line.quantity}
+          invalid={quantityVisualInvalid}
           onChange={(e) => {
             onQuantityChange(e.target.value);
           }}
-          aria-invalid={
-            validationField === 'quantity' || (line.quantity !== '' && !isQuantityValid(line.quantity))
-              ? true
-              : undefined
-          }
-          style={{
-            width: '100%',
-            padding: '0.375rem',
-            boxSizing: 'border-box',
-            textAlign: 'right',
-            borderColor:
-              validationField === 'quantity' ||
-              (line.quantity !== '' && !isQuantityValid(line.quantity))
-                ? '#c33'
-                : undefined,
-          }}
+          aria-invalid={quantityVisualInvalid ? true : undefined}
+          style={{ textAlign: 'right' }}
         />
         {validationField === 'quantity' && validationMessage !== null ? (
           <FieldError
@@ -1116,27 +942,21 @@ function PurchaseLineRow({
             {validationMessage}
           </FieldError>
         ) : null}
-      </div>
+      </td>
 
       {/* Unit buy price */}
-      <div>
-        <input
+      <td className="table__num">
+        <Input
           data-testid={`purchase-create-line-${String(index)}-unit-buy-price`}
           type="text"
           inputMode="decimal"
           value={line.unitBuyPrice}
+          invalid={priceVisualInvalid}
           onChange={(e) => {
             onUnitBuyPriceChange(e.target.value);
           }}
-          aria-invalid={priceInvalid && line.unitBuyPrice !== '' ? true : undefined}
-          style={{
-            width: '100%',
-            padding: '0.375rem',
-            boxSizing: 'border-box',
-            textAlign: 'right',
-            borderColor:
-              priceInvalid && line.unitBuyPrice !== '' ? '#c33' : undefined,
-          }}
+          aria-invalid={priceVisualInvalid ? true : undefined}
+          style={{ textAlign: 'right' }}
         />
         {validationField === 'unitBuyPrice' && validationMessage !== null ? (
           <FieldError
@@ -1146,34 +966,31 @@ function PurchaseLineRow({
             {validationMessage}
           </FieldError>
         ) : null}
-      </div>
+      </td>
 
       {/* Line total (read-only) */}
-      <div
+      <td
+        className="table__num"
         data-testid={`purchase-create-line-${String(index)}-line-total`}
-        style={{
-          padding: '0.375rem',
-          textAlign: 'right',
-          fontVariantNumeric: 'tabular-nums',
-          color: quantityInvalid || priceInvalid ? '#999' : '#000',
-        }}
+        style={{ color: quantityInvalid || priceInvalid ? 'var(--color-faint)' : undefined }}
       >
-        {computeLineTotal(line)}
-      </div>
+        {formatMoney(computeLineTotal(line))}
+      </td>
 
       {/* Remove */}
-      <div style={{ textAlign: 'right' }}>
-        <button
+      <td className="table__num">
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           onClick={onRemove}
           data-testid={`purchase-create-line-${String(index)}-remove`}
           aria-label={`Remove line ${String(index + 1)}`}
-          style={{ padding: '0.25rem 0.5rem' }}
         >
           ×
-        </button>
-      </div>
-    </div>
+        </Button>
+      </td>
+    </tr>
   );
 }
 
@@ -1193,7 +1010,8 @@ function FieldError({ id, testId, children }: FieldErrorProps): ReactElement {
       id={id}
       role="alert"
       data-testid={testId}
-      style={{ marginTop: '0.25rem', color: '#c33', fontSize: '0.875rem' }}
+      className="field__error"
+      style={{ marginTop: 'var(--space-1)' }}
     >
       {children}
     </div>

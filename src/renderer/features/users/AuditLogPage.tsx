@@ -1,45 +1,8 @@
 /**
- * Audit log viewer page (Phase 12, task 12.1).
- *
- * Admin-only browser over the `audit_logs` table. The page wires the
- * shared `<VirtualizedTable>` against `audit:list` so the cursor
- * pagination, debounced search, and totals strip ride on the same
- * machinery as every other list view in the app (Req 16.1, 16.3,
- * 16.5).
- *
- * Render contract:
- *
- *   - Filter bar (Req 13.1–13.4):
- *       - `actionType` select with the canonical action types from
- *         `AuditActionType`. The empty option ("All actions")
- *         clears the filter and the table re-mounts a fresh first
- *         page.
- *       - `userId` text input. Forwarded as an exact-match filter
- *         against the indexed `userId` column. Debounced ~250 ms
- *         locally so a flurry of keystrokes does not flap the table
- *         reset.
- *       - `dateFrom` / `dateTo` `<input type="date">` controls.
- *         Empty values are treated as "no bound" (the filter
- *         compiler in `audit.service` substitutes a sentinel so
- *         either side may be omitted).
- *
- *   - Each row shows timestamp, action type, entity type/id, the
- *     acting user (resolved to a username server-side), and a
- *     compact before/after summary. Detail rendering for the
- *     before/after JSON snapshots is intentionally minimal — full
- *     diff rendering is out of scope for V1.
- *
- *   - Table is virtualized via `<VirtualizedTable>` with
- *     `withCount`, so the totals strip shows "Showing N of M"
- *     once the count completes (Req 16.1, 16.5).
- *
- * Role gating (Req 8.2): the audit log is an Admin-only audit
- * tool. Cashiers see a permission-denied surface; the matrix
- * (`src/main/permission/matrix.ts`) also denies the channel
- * server-side and writes an `rbac.deny` audit row before the
- * handler runs.
- *
- * Validates: Requirements 13.1, 13.2, 13.3, 13.4, 16.1, 16.5, 8.2.
+ * Audit log viewer page. Admin-only browser over `audit_logs` driving
+ * the shared `<VirtualizedTable>` against `audit:list` with action-type,
+ * user-id, and date-range filters. Validates: Requirements 13.1–13.4,
+ * 16.1, 16.5, 8.2.
  */
 
 import {
@@ -50,7 +13,17 @@ import {
   type ReactElement,
 } from 'react';
 
+import {
+  Alert,
+  Badge,
+  EmptyState,
+  Field,
+  Input,
+  PageHeader,
+  Select,
+} from '@renderer/components/ui';
 import { VirtualizedTable } from '@renderer/components/VirtualizedTable';
+import { formatDateTime, useT } from '@renderer/i18n';
 import { useAuth } from '@renderer/lib/auth-context';
 
 import type {
@@ -63,9 +36,8 @@ import type {
 // Tunables
 // ---------------------------------------------------------------------------
 
-/** Debounce window for the userId input. Mirrors `<VirtualizedTable>`'s
- *  default search debounce (250 ms) so the filter envelope settles on
- *  the same cadence as the table's own search-debounce path. */
+/** Debounce window for the userId input. Mirrors the table's own
+ *  search-debounce cadence (250 ms). */
 const FILTER_DEBOUNCE_MS = 250;
 
 /** Page size sent to `audit:list`. Server-side default is 50. */
@@ -77,15 +49,13 @@ const ROW_HEIGHT = 56;
 /** Visible-window height for the virtualized list. */
 const TABLE_HEIGHT = 560;
 
-/** Grid column template shared by header + rows.
- *  Columns: timestamp · actionType · entity · user · summary. */
+/** Grid column template shared by header + rows. */
 const ROW_GRID_COLUMNS = '12rem 10rem 16rem 10rem 1fr';
 
 /**
- * The canonical action-type discriminators surfaced by the renderer
- * filter dropdown. Mirrors the closed `AuditActionType` union from
- * `src/shared/dto/audit-log.ts`. Adding a new action type to that
- * union should also surface here so admins can filter on it.
+ * Canonical action-type discriminators surfaced by the filter dropdown.
+ * Mirrors the closed `AuditActionType` union from
+ * `src/shared/dto/audit-log.ts`.
  */
 const ACTION_TYPE_OPTIONS: readonly {
   readonly value: AuditActionType;
@@ -123,25 +93,14 @@ function PermissionDenied({
 }: {
   readonly reason: 'signin' | 'admin-only';
 }): ReactElement {
+  const t = useT();
   return (
-    <main
-      role="alert"
-      data-testid="audit-permission-denied"
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '2rem',
-        maxWidth: '32rem',
-        margin: '4rem auto',
-        textAlign: 'center',
-        color: '#555',
-      }}
-    >
-      <h1 style={{ marginBottom: '0.5rem' }}>Permission denied</h1>
-      <p>
+    <main data-testid="audit-permission-denied" className="page">
+      <Alert tone="danger" title={t('error.permissionDenied')}>
         {reason === 'signin'
           ? 'You must be signed in to view the audit log.'
           : 'The audit log is an Admin-only surface. Sign in as an administrator to continue.'}
-      </p>
+      </Alert>
     </main>
   );
 }
@@ -151,15 +110,15 @@ function PermissionDenied({
 // ---------------------------------------------------------------------------
 
 function AuditLogPageInner(): ReactElement {
+  const t = useT();
+
   // Filter inputs (live, pre-debounce).
   const [actionType, setActionType] = useState<AuditActionType | ''>('');
   const [userIdInput, setUserIdInput] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
-  // Debounced mirror of the userId input. Forwarded into the filter
-  // envelope so the server-side prefix LIKE only fires once per
-  // stable keystroke sequence.
+  // Debounced mirror of the userId input.
   const [debouncedUserId, setDebouncedUserId] = useState('');
   useEffect(() => {
     if (userIdInput === debouncedUserId) return undefined;
@@ -172,8 +131,7 @@ function AuditLogPageInner(): ReactElement {
   }, [userIdInput, debouncedUserId]);
 
   // Compose the filter envelope. Empty fields are dropped so the
-  // matching server-side filter compiler treats them as absent
-  // rather than as "match empty string".
+  // server-side compiler treats them as absent.
   const filter = useMemo<AuditFilter | undefined>(() => {
     const f: {
       actionType?: AuditActionType;
@@ -184,62 +142,27 @@ function AuditLogPageInner(): ReactElement {
     if (actionType !== '') f.actionType = actionType;
     const trimmedUserId = debouncedUserId.trim();
     if (trimmedUserId.length > 0) f.userId = trimmedUserId;
-    if (dateFrom !== '') {
-      // `<input type="date">` emits `YYYY-MM-DD`; widen to a
-      // start-of-day ISO string so the server's range predicate
-      // anchors to the start of the selected day.
-      f.dateFrom = `${dateFrom}T00:00:00.000Z`;
-    }
-    if (dateTo !== '') {
-      // End-of-day so the inclusive `lte` predicate captures
-      // every row stamped that day.
-      f.dateTo = `${dateTo}T23:59:59.999Z`;
-    }
+    if (dateFrom !== '') f.dateFrom = `${dateFrom}T00:00:00.000Z`;
+    if (dateTo !== '') f.dateTo = `${dateTo}T23:59:59.999Z`;
     return Object.keys(f).length > 0 ? f : undefined;
   }, [actionType, debouncedUserId, dateFrom, dateTo]);
 
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '80rem',
-        margin: '0 auto',
-      }}
-    >
-      <header
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '1rem',
-          marginBottom: '1rem',
-        }}
-      >
-        <h1 style={{ margin: 0 }}>Audit log</h1>
-      </header>
+    <main data-testid="audit-page" className="page">
+      <PageHeader title={t('audit.title')} subtitle={t('audit.subtitle')} />
 
       <section
         aria-label="Audit filters"
         style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '0.75rem',
-          alignItems: 'flex-end',
-          marginBottom: '1rem',
+          display: 'grid',
+          gridTemplateColumns: 'minmax(12rem, 1fr) minmax(12rem, 1fr) 10rem 10rem',
+          gap: 'var(--space-3)',
+          alignItems: 'end',
+          marginBottom: 'var(--space-4)',
         }}
       >
-        <label htmlFor="audit-action-type" style={{ flex: '1 1 12rem' }}>
-          <span
-            style={{
-              display: 'block',
-              fontSize: '0.875rem',
-              marginBottom: '0.125rem',
-            }}
-          >
-            Action type
-          </span>
-          <select
+        <Field label="Action type" htmlFor="audit-action-type">
+          <Select
             id="audit-action-type"
             data-testid="audit-action-type"
             value={actionType}
@@ -247,7 +170,6 @@ function AuditLogPageInner(): ReactElement {
               const v = e.target.value;
               setActionType(v === '' ? '' : (v as AuditActionType));
             }}
-            style={{ width: '100%', padding: '0.5rem', boxSizing: 'border-box' }}
           >
             <option value="">All actions</option>
             {ACTION_TYPE_OPTIONS.map((opt) => (
@@ -255,20 +177,11 @@ function AuditLogPageInner(): ReactElement {
                 {opt.label}
               </option>
             ))}
-          </select>
-        </label>
+          </Select>
+        </Field>
 
-        <label htmlFor="audit-user-id" style={{ flex: '1 1 12rem' }}>
-          <span
-            style={{
-              display: 'block',
-              fontSize: '0.875rem',
-              marginBottom: '0.125rem',
-            }}
-          >
-            User ID
-          </span>
-          <input
+        <Field label="User ID" htmlFor="audit-user-id">
+          <Input
             id="audit-user-id"
             data-testid="audit-user-id"
             type="search"
@@ -277,21 +190,11 @@ function AuditLogPageInner(): ReactElement {
               setUserIdInput(e.target.value);
             }}
             placeholder="exact match"
-            style={{ width: '100%', padding: '0.5rem', boxSizing: 'border-box' }}
           />
-        </label>
+        </Field>
 
-        <label htmlFor="audit-date-from" style={{ flex: '0 0 10rem' }}>
-          <span
-            style={{
-              display: 'block',
-              fontSize: '0.875rem',
-              marginBottom: '0.125rem',
-            }}
-          >
-            From
-          </span>
-          <input
+        <Field label={t('common.from')} htmlFor="audit-date-from">
+          <Input
             id="audit-date-from"
             data-testid="audit-date-from"
             type="date"
@@ -299,21 +202,11 @@ function AuditLogPageInner(): ReactElement {
             onChange={(e: ChangeEvent<HTMLInputElement>) => {
               setDateFrom(e.target.value);
             }}
-            style={{ width: '100%', padding: '0.5rem', boxSizing: 'border-box' }}
           />
-        </label>
+        </Field>
 
-        <label htmlFor="audit-date-to" style={{ flex: '0 0 10rem' }}>
-          <span
-            style={{
-              display: 'block',
-              fontSize: '0.875rem',
-              marginBottom: '0.125rem',
-            }}
-          >
-            To
-          </span>
-          <input
+        <Field label={t('common.to')} htmlFor="audit-date-to">
+          <Input
             id="audit-date-to"
             data-testid="audit-date-to"
             type="date"
@@ -321,9 +214,8 @@ function AuditLogPageInner(): ReactElement {
             onChange={(e: ChangeEvent<HTMLInputElement>) => {
               setDateTo(e.target.value);
             }}
-            style={{ width: '100%', padding: '0.5rem', boxSizing: 'border-box' }}
           />
-        </label>
+        </Field>
       </section>
 
       <AuditTableHeader />
@@ -336,7 +228,7 @@ function AuditLogPageInner(): ReactElement {
         rowHeight={ROW_HEIGHT}
         height={TABLE_HEIGHT}
         renderRow={renderAuditRow}
-        emptyState={<EmptyState />}
+        emptyState={<AuditEmpty />}
       />
     </main>
   );
@@ -347,6 +239,7 @@ function AuditLogPageInner(): ReactElement {
 // ---------------------------------------------------------------------------
 
 function AuditTableHeader(): ReactElement {
+  const t = useT();
   return (
     <div
       role="row"
@@ -354,17 +247,19 @@ function AuditTableHeader(): ReactElement {
       style={{
         display: 'grid',
         gridTemplateColumns: ROW_GRID_COLUMNS,
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
+        gap: 'var(--space-2)',
+        padding: 'var(--space-2) var(--space-3)',
         fontWeight: 600,
-        borderBottom: '1px solid #ddd',
-        background: '#f7f7f7',
+        fontSize: 'var(--text-sm)',
+        color: 'var(--color-muted)',
+        background: 'var(--color-surface)',
+        borderBottom: '1px solid var(--color-border)',
       }}
     >
       <span>Timestamp</span>
-      <span>Action</span>
-      <span>Entity</span>
-      <span>User</span>
+      <span>{t('audit.action')}</span>
+      <span>{t('audit.entity')}</span>
+      <span>{t('audit.user')}</span>
       <span>Summary</span>
     </div>
   );
@@ -377,8 +272,7 @@ function AuditTableHeader(): ReactElement {
 /**
  * Module-level row renderer so the function identity is stable across
  * renders — `<VirtualizedTable>` re-mounts rows whenever `renderRow`
- * changes identity, and a per-render closure would defeat
- * virtualization's bounded DOM mount count (Req 16.5).
+ * changes identity (Req 16.5).
  */
 function renderAuditRow(row: AuditLogDTO): ReactElement {
   return <AuditRow row={row} />;
@@ -397,29 +291,39 @@ function AuditRow({ row }: AuditRowProps): ReactElement {
       style={{
         display: 'grid',
         gridTemplateColumns: ROW_GRID_COLUMNS,
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
-        borderBottom: '1px solid #eee',
+        gap: 'var(--space-2)',
+        padding: 'var(--space-2) var(--space-3)',
+        borderBottom: '1px solid var(--color-border)',
         alignItems: 'center',
         height: '100%',
         boxSizing: 'border-box',
       }}
     >
-      <span style={{ color: '#555' }} title={row.timestamp}>
-        {formatTimestamp(row.timestamp)}
+      <span style={{ color: 'var(--color-muted)' }} title={row.timestamp}>
+        {formatDateTime(row.timestamp)}
       </span>
       <span>
-        <code style={{ fontFamily: 'ui-monospace, monospace' }}>
-          {row.actionType}
-        </code>
+        <Badge tone="neutral">{row.actionType}</Badge>
       </span>
-      <span style={{ color: '#555' }} title={`${row.entityType}:${row.entityId}`}>
+      <span
+        style={{ color: 'var(--color-muted)' }}
+        title={`${row.entityType}:${row.entityId}`}
+      >
         {row.entityType}:{truncate(row.entityId, 24)}
       </span>
-      <span style={{ color: '#555' }}>
-        {row.userName ?? (row.userId === null ? 'system' : truncate(row.userId, 12))}
+      <span style={{ color: 'var(--color-muted)' }}>
+        {row.userName ??
+          (row.userId === null ? 'system' : truncate(row.userId, 12))}
       </span>
-      <span style={{ color: '#555', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <span
+        style={{
+          color: 'var(--color-muted)',
+          fontSize: 'var(--text-sm)',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
         {summarize(row)}
       </span>
     </div>
@@ -430,13 +334,11 @@ function AuditRow({ row }: AuditRowProps): ReactElement {
 // Empty state
 // ---------------------------------------------------------------------------
 
-function EmptyState(): ReactElement {
+function AuditEmpty(): ReactElement {
+  const t = useT();
   return (
-    <div
-      data-testid="audit-empty"
-      style={{ padding: '2rem', textAlign: 'center', color: '#666' }}
-    >
-      No audit log entries match the current filters.
+    <div data-testid="audit-empty">
+      <EmptyState title={t('audit.empty')} />
     </div>
   );
 }
@@ -445,12 +347,6 @@ function EmptyState(): ReactElement {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function formatTimestamp(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString();
-}
-
 function truncate(value: string, max: number): string {
   if (value.length <= max) return value;
   return `${value.slice(0, max - 1)}…`;
@@ -458,10 +354,8 @@ function truncate(value: string, max: number): string {
 
 /**
  * Build a compact one-line summary of a row's before/after snapshots.
- * Renders a generic `prev → next` view for snapshots that look like
- * `{ key: value }` objects, falls back to a plain JSON stringify
- * otherwise. Detail rendering is intentionally minimal here — a
- * dedicated diff viewer is out of scope for V1.
+ * Detail rendering is intentionally minimal — a dedicated diff viewer is
+ * out of scope for V1.
  */
 function summarize(row: AuditLogDTO): string {
   const previous = compactJson(row.previous);

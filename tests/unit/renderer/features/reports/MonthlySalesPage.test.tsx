@@ -119,8 +119,8 @@ describe('<MonthlySalesPage /> — load + render', () => {
     await waitFor(() => {
       expect(screen.getByTestId('monthly-sales-card-count')).toHaveTextContent('200');
     });
-    expect(screen.getByTestId('monthly-sales-card-revenue')).toHaveTextContent('12345.67');
-    expect(screen.getByTestId('monthly-sales-card-tax')).toHaveTextContent('1234.56');
+    expect(screen.getByTestId('monthly-sales-card-revenue')).toHaveTextContent('12,345.67');
+    expect(screen.getByTestId('monthly-sales-card-tax')).toHaveTextContent('1,234.56');
     expect(screen.getByTestId('monthly-sales-card-discount')).toHaveTextContent('345.67');
   });
 

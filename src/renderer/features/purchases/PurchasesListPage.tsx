@@ -1,33 +1,8 @@
 /**
- * Purchases list page (task 6.3, Phase 6).
- *
- * Read-only browser of recent purchases. Drives the shared
- * `<VirtualizedTable>` against `purchases:list` so the filter UI
- * layered on top sits over the same paginated machinery used by every
- * other list view in the app (Req 16.1, 16.3, 16.5). Cursor pagination
- * is handled by the table; this page only owns the filter inputs and
- * the row renderer.
- *
- * Render contract:
- *   - Supplier typeahead (debounced 250 ms over `suppliers:list`).
- *     Selecting a supplier sets `filter.supplierId`; clearing the
- *     selection re-opens the search input. The IPC contract keeps
- *     `search` out of the purchases list channel — supplier-name
- *     search is therefore mediated through the picker.
- *   - Date-range pickers (`dateFrom`, `dateTo`). HTML
- *     `<input type="date">` returns a `YYYY-MM-DD` string; this page
- *     widens it into an ISO 8601 timestamp at the boundaries of the
- *     selected day so the server-side `[gte, lte]` window stays
- *     inclusive (mirrors `MovementsBrowserPage`).
- *   - Optional `withCount` totals strip rendered by the shared
- *     virtualized table.
- *
- * Each row is read-only — no row-click navigation yet. Task 6.4* will
- * land a detail page; until then the rows just display the purchase
- * summary columns (created date, supplier, invoice number, items
- * count, total).
- *
- * Validates: Requirements 5.1, 5.2, 5.3, 16.1, 16.3, 16.5.
+ * Purchases list page: read-only browser of recent purchases driving
+ * the shared `<VirtualizedTable>` against `purchases:list`, with a
+ * supplier picker and date-range filters. Validates: Requirements 5.1,
+ * 5.2, 5.3, 16.1, 16.3, 16.5.
  */
 
 import {
@@ -36,10 +11,13 @@ import {
   useId,
   useMemo,
   useState,
+  type CSSProperties,
   type ReactElement,
 } from 'react';
 
+import { Button, EmptyState, Field, Input, PageHeader } from '@renderer/components/ui';
 import { VirtualizedTable } from '@renderer/components/VirtualizedTable';
+import { formatDateTime, formatMoney, useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 
 import type {
@@ -52,8 +30,7 @@ import type {
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Debounce window for the supplier typeahead. Mirrors
- *  PurchaseCreatePage / `usePaginatedList`. */
+/** Debounce window for the supplier typeahead. */
 const SEARCH_DEBOUNCE_MS = 250;
 
 /** Bound on the typeahead result list. */
@@ -71,12 +48,25 @@ const PAGE_SIZE = 50;
 /** Grid column template shared by header + rows. */
 const ROW_GRID_COLUMNS = '12rem 1fr 10rem 6rem 8rem';
 
+/** Shared style for a full-width, left-aligned typeahead result button. */
+const typeaheadOptionStyle: CSSProperties = {
+  display: 'block',
+  width: '100%',
+  textAlign: 'left',
+  padding: 'var(--space-2) var(--space-3)',
+  background: 'transparent',
+  border: 'none',
+  borderBottom: '1px solid var(--color-border)',
+  cursor: 'pointer',
+};
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
 export function PurchasesListPage(): ReactElement {
   const api = useApi();
+  const t = useT();
   const idPrefix = useId();
 
   // ----- Filter state ----------------------------------------------------
@@ -101,9 +91,8 @@ export function PurchasesListPage(): ReactElement {
     };
   }, [query, debouncedQuery]);
 
-  // Run the supplier search against `suppliers:list` once the
-  // debounced query settles. Skip when a supplier is already selected
-  // or the query is empty.
+  // Run the supplier search against `suppliers:list` once the debounced
+  // query settles. Skip when a supplier is selected or the query is empty.
   useEffect(() => {
     if (supplier !== null) return undefined;
     const trimmed = debouncedQuery.trim();
@@ -144,15 +133,9 @@ export function PurchasesListPage(): ReactElement {
   }, []);
 
   // ----- Filter envelope -------------------------------------------------
-  // Build the shape inline so undefined fields are absent rather than
-  // explicitly `undefined` (matches `exactOptionalPropertyTypes`).
-  // `useMemo` keeps the object identity stable across renders that
-  // don't change any of its inputs — important so the data hook does
-  // not see a content-equivalent filter as a reset trigger.
-  //
-  // Date inputs return `YYYY-MM-DD` strings; widen them to ISO 8601
-  // timestamps at the day boundary so the server-side `[gte, lte]`
-  // window covers the whole selected day inclusively.
+  // Date inputs return `YYYY-MM-DD` strings; widen to ISO 8601 timestamps
+  // at the day boundary so the server-side `[gte, lte]` window covers the
+  // whole selected day inclusively.
   const filter = useMemo<PurchasesFilter | undefined>(() => {
     const f: { supplierId?: string; dateFrom?: string; dateTo?: string } = {};
     if (supplier !== null) f.supplierId = supplier.id;
@@ -169,41 +152,26 @@ export function PurchasesListPage(): ReactElement {
 
   // ----- Render ----------------------------------------------------------
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '76rem',
-        margin: '0 auto',
-      }}
-    >
-      <header style={{ marginBottom: '1rem' }}>
-        <h1 style={{ margin: 0 }}>Recent purchases</h1>
-        <p style={{ marginTop: '0.25rem', color: '#555' }}>
-          Browse purchase invoices in reverse chronological order.
-        </p>
-      </header>
+    <main data-testid="purchases-list-page" className="page">
+      <PageHeader title={t('purchases.title')} subtitle={t('purchases.subtitle')} />
 
       <section
         aria-label="Filters"
         style={{
           display: 'grid',
           gridTemplateColumns: 'minmax(16rem, 1fr) 10rem 10rem',
-          gap: '0.75rem',
+          gap: 'var(--space-3)',
           alignItems: 'end',
-          marginBottom: '1rem',
+          marginBottom: 'var(--space-4)',
         }}
       >
         <div>
           <label
             htmlFor={`${idPrefix}-supplier-search`}
-            style={{
-              display: 'block',
-              fontSize: '0.875rem',
-              marginBottom: '0.125rem',
-            }}
+            className="field__label"
+            style={{ display: 'block', marginBottom: 'var(--space-1)' }}
           >
-            Supplier
+            {t('purchases.supplier')}
           </label>
           {supplier === null ? (
             <SupplierTypeahead
@@ -219,18 +187,8 @@ export function PurchasesListPage(): ReactElement {
           )}
         </div>
 
-        <div>
-          <label
-            htmlFor={`${idPrefix}-date-from`}
-            style={{
-              display: 'block',
-              fontSize: '0.875rem',
-              marginBottom: '0.125rem',
-            }}
-          >
-            From
-          </label>
-          <input
+        <Field label={t('common.from')} htmlFor={`${idPrefix}-date-from`}>
+          <Input
             id={`${idPrefix}-date-from`}
             data-testid="purchases-date-from"
             type="date"
@@ -238,22 +196,11 @@ export function PurchasesListPage(): ReactElement {
             onChange={(e) => {
               setDateFrom(e.target.value);
             }}
-            style={{ padding: '0.5rem', width: '100%', boxSizing: 'border-box' }}
           />
-        </div>
+        </Field>
 
-        <div>
-          <label
-            htmlFor={`${idPrefix}-date-to`}
-            style={{
-              display: 'block',
-              fontSize: '0.875rem',
-              marginBottom: '0.125rem',
-            }}
-          >
-            To
-          </label>
-          <input
+        <Field label={t('common.to')} htmlFor={`${idPrefix}-date-to`}>
+          <Input
             id={`${idPrefix}-date-to`}
             data-testid="purchases-date-to"
             type="date"
@@ -261,9 +208,8 @@ export function PurchasesListPage(): ReactElement {
             onChange={(e) => {
               setDateTo(e.target.value);
             }}
-            style={{ padding: '0.5rem', width: '100%', boxSizing: 'border-box' }}
           />
-        </div>
+        </Field>
       </section>
 
       <PurchasesTableHeader />
@@ -276,7 +222,11 @@ export function PurchasesListPage(): ReactElement {
         rowHeight={ROW_HEIGHT}
         height={TABLE_HEIGHT}
         renderRow={renderRow}
-        emptyState={<EmptyState />}
+        emptyState={
+          <div data-testid="purchases-empty">
+            <EmptyState title={t('purchases.empty')} />
+          </div>
+        }
       />
     </main>
   );
@@ -294,11 +244,13 @@ function PurchasesTableHeader(): ReactElement {
       style={{
         display: 'grid',
         gridTemplateColumns: ROW_GRID_COLUMNS,
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
+        gap: 'var(--space-2)',
+        padding: 'var(--space-2) var(--space-3)',
         fontWeight: 600,
-        borderBottom: '1px solid #ddd',
-        background: '#f7f7f7',
+        fontSize: 'var(--text-sm)',
+        color: 'var(--color-muted)',
+        borderBottom: '1px solid var(--color-border)',
+        background: 'var(--color-surface)',
       }}
     >
       <span>Created</span>
@@ -327,20 +279,20 @@ function PurchaseRow({ row }: PurchaseRowProps): ReactElement {
       style={{
         display: 'grid',
         gridTemplateColumns: ROW_GRID_COLUMNS,
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
-        borderBottom: '1px solid #eee',
+        gap: 'var(--space-2)',
+        padding: 'var(--space-2) var(--space-3)',
+        borderBottom: '1px solid var(--color-border)',
         alignItems: 'center',
         height: '100%',
         boxSizing: 'border-box',
       }}
     >
-      <span title={row.createdAt}>{formatTimestamp(row.createdAt)}</span>
+      <span title={row.createdAt}>{formatDateTime(row.createdAt)}</span>
       <span>{row.supplierName}</span>
-      <span style={{ color: '#555' }}>{row.invoiceNo ?? '—'}</span>
+      <span style={{ color: 'var(--color-muted)' }}>{row.invoiceNo ?? '—'}</span>
       <span style={{ textAlign: 'right' }}>{row.itemCount}</span>
       <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-        {row.total}
+        {formatMoney(row.total)}
       </span>
     </div>
   );
@@ -370,7 +322,7 @@ function SupplierTypeahead({
   const showResults = query.trim().length > 0;
   return (
     <div>
-      <input
+      <Input
         id={inputId}
         data-testid="purchases-supplier-search"
         type="search"
@@ -380,28 +332,25 @@ function SupplierTypeahead({
         onChange={(e) => {
           onQueryChange(e.target.value);
         }}
-        style={{ width: '100%', padding: '0.5rem', boxSizing: 'border-box' }}
       />
       {showResults ? (
         <ul
           role="listbox"
           aria-label="Supplier search results"
           data-testid="purchases-supplier-results"
+          className="card"
           style={{
             listStyle: 'none',
-            margin: '0.25rem 0 0',
+            margin: 'var(--space-1) 0 0',
             padding: 0,
-            border: '1px solid #ddd',
-            borderRadius: 4,
             maxHeight: '14rem',
             overflowY: 'auto',
-            background: '#fff',
           }}
         >
           {isSearching && results.length === 0 ? (
             <li
               data-testid="purchases-supplier-results-loading"
-              style={{ padding: '0.5rem 0.75rem', color: '#777' }}
+              style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
               Searching…
             </li>
@@ -409,7 +358,7 @@ function SupplierTypeahead({
           {!isSearching && results.length === 0 ? (
             <li
               data-testid="purchases-supplier-results-empty"
-              style={{ padding: '0.5rem 0.75rem', color: '#777' }}
+              style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
               No matching suppliers.
             </li>
@@ -422,20 +371,11 @@ function SupplierTypeahead({
                 onClick={() => {
                   onSelect(s);
                 }}
-                style={{
-                  display: 'block',
-                  width: '100%',
-                  textAlign: 'left',
-                  padding: '0.5rem 0.75rem',
-                  background: 'transparent',
-                  border: 'none',
-                  borderBottom: '1px solid #eee',
-                  cursor: 'pointer',
-                }}
+                style={typeaheadOptionStyle}
               >
                 <strong>{s.name}</strong>
                 {s.phone !== null ? (
-                  <span style={{ color: '#777', marginLeft: '0.5rem' }}>
+                  <span style={{ color: 'var(--color-muted)', marginLeft: 'var(--space-2)' }}>
                     {s.phone}
                   </span>
                 ) : null}
@@ -460,15 +400,13 @@ function SelectedSupplierCard({
   return (
     <div
       data-testid="purchases-supplier-selected"
+      className="card"
       style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
-        border: '1px solid #cde',
-        background: '#f3f8ff',
-        borderRadius: 4,
+        gap: 'var(--space-2)',
+        padding: 'var(--space-2) var(--space-3)',
       }}
     >
       <div>
@@ -476,48 +414,20 @@ function SelectedSupplierCard({
           {supplier.name}
         </strong>
         {supplier.phone !== null ? (
-          <div style={{ color: '#555', fontSize: '0.875rem' }}>{supplier.phone}</div>
+          <div style={{ color: 'var(--color-muted)', fontSize: 'var(--text-sm)' }}>
+            {supplier.phone}
+          </div>
         ) : null}
       </div>
-      <button
+      <Button
         type="button"
+        variant="secondary"
+        size="sm"
         onClick={onClear}
         data-testid="purchases-supplier-clear"
-        style={{ padding: '0.25rem 0.5rem' }}
       >
         Change
-      </button>
+      </Button>
     </div>
   );
-}
-
-// ---------------------------------------------------------------------------
-// Empty state
-// ---------------------------------------------------------------------------
-
-function EmptyState(): ReactElement {
-  return (
-    <div
-      data-testid="purchases-empty"
-      style={{ padding: '2rem', textAlign: 'center', color: '#666' }}
-    >
-      No purchases match the current filters.
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Format an ISO 8601 timestamp for the table cell. Uses
- * `toLocaleString` for the user's locale; fails open by returning the
- * raw string when the input is unparseable so a malformed timestamp
- * does not break the row render.
- */
-function formatTimestamp(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString();
 }

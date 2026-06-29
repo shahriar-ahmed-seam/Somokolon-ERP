@@ -1,40 +1,6 @@
 /**
- * Customer create / edit form (task 9.2, Phase 9).
- *
- * One form, two modes:
- *
- *   - Create mode (`customer` prop omitted): all fields start blank,
- *     submit calls `customers:upsert` without an `id`.
- *   - Edit mode (`customer` prop provided): fields seeded from the
- *     DTO, submit calls `customers:upsert` with the existing `id`.
- *
- * Validation strategy mirrors the supplier form:
- *   - Cheap client-side checks (required name, length bounds) gate
- *     the submit button. The button stays disabled until the form
- *     is internally consistent.
- *   - Per-field server errors come from the envelope:
- *       * `VALIDATION { field }` — inline next to the offending input.
- *       * `FK_VIOLATION { reason: 'not_found' }` — banner (the row
- *         vanished while the user was editing).
- *       * Anything else — generic banner with code + message.
- *
- * The Customer model has no UNIQUE constraints on user-editable text
- * columns — phone numbers may legitimately repeat across walk-in
- * records — so `UNIQUE_VIOLATION` is not part of this form's surface.
- *
- * Role gating (task 9.2): write access for Admin only. Cashiers
- * (and unauthenticated renderers) see a permission-denied surface
- * instead. Defence-in-depth: the IPC matrix actually authorizes
- * `customers:upsert` for both roles so the POS can create walk-in
- * customer records mid-checkout (Req 7.2), but the dedicated
- * management form is gated to Admin per the task description.
- *
- * On success the form invokes `onClose(saved)` so the parent can
- * snap back to the list view. Standalone consumers (until the route
- * tree lands in task 13.1) get an inline success notice via the
- * `onClose` parent — see also the TODO at the bottom of this file.
- *
- * Validates: Requirements 7.1, 7.2, 8.3.
+ * Customer create / edit form. Submits `customers:upsert`; create vs edit
+ * keyed off the optional `customer` prop. Admin-only. Req 7.1, 7.2, 8.3.
  */
 
 import {
@@ -45,33 +11,25 @@ import {
   type ReactElement,
 } from 'react';
 
+import { Button, EmptyState, Field, Input, PageHeader } from '@renderer/components/ui';
+import { useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 import { useAuth } from '@renderer/lib/auth-context';
 
 import type { CustomerDTO, CustomerInput } from '@shared/dto/index';
 import type { ErrorEnvelope } from '@shared/result';
 
-// ---------------------------------------------------------------------------
-// Props
-// ---------------------------------------------------------------------------
-
 export interface CustomerFormPageProps {
   /** When provided the form opens in edit mode, pre-populated from the DTO. */
   readonly customer?: CustomerDTO;
   /**
    * Called when the user successfully submits, or clicks Cancel.
-   * Receives the resulting `CustomerDTO` on success; receives
-   * `undefined` on cancel.
+   * Receives the resulting `CustomerDTO` on success; `undefined` on cancel.
    */
   readonly onClose: (saved?: CustomerDTO) => void;
 }
 
-// ---------------------------------------------------------------------------
-// Form state
-// ---------------------------------------------------------------------------
-
-/** Bounds mirror `customer.service.ts` so the renderer can give early
- *  feedback before submitting. */
+/** Bounds mirror `customer.service.ts` for early client feedback. */
 const NAME_MIN = 1;
 const NAME_MAX = 100;
 const PHONE_MAX = 30;
@@ -86,15 +44,8 @@ function blankState(): FormState {
 }
 
 function stateFromDTO(c: CustomerDTO): FormState {
-  return {
-    name: c.name,
-    phone: c.phone ?? '',
-  };
+  return { name: c.name, phone: c.phone ?? '' };
 }
-
-// ---------------------------------------------------------------------------
-// Validation
-// ---------------------------------------------------------------------------
 
 interface ClientErrors {
   readonly name?: string;
@@ -132,14 +83,7 @@ function buildInput(state: FormState, existingId: string | undefined): CustomerI
   return base;
 }
 
-// ---------------------------------------------------------------------------
-// Server-error reading
-// ---------------------------------------------------------------------------
-
-/**
- * Pull the offending field name out of an error envelope. The customer
- * service writes `{ field: 'name' | 'phone' }` for VALIDATION envelopes.
- */
+/** Pull the offending field name out of a VALIDATION error envelope. */
 function readErrorField(error: ErrorEnvelope): string | null {
   const details = error.details;
   if (details === undefined) return null;
@@ -147,10 +91,6 @@ function readErrorField(error: ErrorEnvelope): string | null {
   if (typeof field !== 'string' || field.length === 0) return null;
   return field;
 }
-
-// ---------------------------------------------------------------------------
-// Top-level component (role gate)
-// ---------------------------------------------------------------------------
 
 export function CustomerFormPage(props: CustomerFormPageProps): ReactElement {
   const { session } = useAuth();
@@ -163,36 +103,16 @@ export function CustomerFormPage(props: CustomerFormPageProps): ReactElement {
 }
 
 function PermissionDenied(): ReactElement {
+  const t = useT();
   return (
-    <main
-      role="alert"
-      data-testid="customer-form-permission-denied"
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '2rem',
-        maxWidth: '32rem',
-        margin: '4rem auto',
-        textAlign: 'center',
-        color: '#555',
-      }}
-    >
-      <h1 style={{ marginBottom: '0.5rem' }}>Permission denied</h1>
-      <p>
-        You do not have permission to manage customer records. Customer
-        directory writes are restricted to the Admin role.
-      </p>
+    <main role="alert" data-testid="customer-form-permission-denied" className="page">
+      <EmptyState title={t('error.permissionDenied')} description={t('error.forbidden')} />
     </main>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Form body
-// ---------------------------------------------------------------------------
-
-function CustomerFormPageInner({
-  customer,
-  onClose,
-}: CustomerFormPageProps): ReactElement {
+function CustomerFormPageInner({ customer, onClose }: CustomerFormPageProps): ReactElement {
+  const t = useT();
   const api = useApi();
   const idPrefix = useId();
   const isEdit = customer !== undefined;
@@ -240,8 +160,7 @@ function CustomerFormPageInner({
     onClose();
   }, [onClose]);
 
-  // Per-field server-error mapping. VALIDATION targets a specific
-  // field; everything else falls through to the page-level banner.
+  // VALIDATION targets a specific field; everything else is page-level.
   const serverField =
     serverError !== null && serverError.code === 'VALIDATION'
       ? readErrorField(serverError)
@@ -257,22 +176,18 @@ function CustomerFormPageInner({
   };
 
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '40rem',
-        margin: '0 auto',
-      }}
-    >
-      <h1 style={{ marginBottom: '1rem' }}>
-        {isEdit ? 'Edit customer' : 'New customer'}
-      </h1>
+    <main data-testid="customer-form-page" className="page">
+      <PageHeader title={isEdit ? t('customers.edit') : t('customers.new')} />
 
-      <form onSubmit={handleSubmit} noValidate>
-        <Field
+      <form
+        onSubmit={handleSubmit}
+        noValidate
+        className="card card--pad"
+        style={{ maxWidth: '640px' }}
+      >
+        <TextField
           id={`${idPrefix}-name`}
-          label="Name"
+          label={t('common.name')}
           required
           value={state.name}
           onChange={(v) => {
@@ -281,9 +196,10 @@ function CustomerFormPageInner({
           error={inlineMessage('name')}
         />
 
-        <Field
+        <TextField
           id={`${idPrefix}-phone`}
-          label="Phone (optional)"
+          label={t('common.phone')}
+          optionalText={t('common.optional')}
           value={state.phone}
           onChange={(v) => {
             setField('phone', v);
@@ -296,53 +212,43 @@ function CustomerFormPageInner({
           <div
             role="alert"
             data-testid="customer-form-banner"
-            style={{
-              marginTop: '1rem',
-              padding: '0.75rem',
-              border: '1px solid #c33',
-              color: '#c33',
-              background: '#fff5f5',
-              borderRadius: 4,
-            }}
+            className="alert alert--danger"
+            style={{ marginTop: 'var(--space-4)' }}
           >
-            <strong>{serverError.code}</strong>
-            <div>
+            <span className="alert__title">{serverError.code}</span>
+            <span>
               {serverError.code === 'FK_VIOLATION'
                 ? 'This customer no longer exists.'
                 : serverError.message}
-            </div>
+            </span>
           </div>
         ) : null}
 
-        <div style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem' }}>
-          <button
+        <div style={{ marginTop: 'var(--space-6)', display: 'flex', gap: 'var(--space-2)' }}>
+          <Button
             type="submit"
             disabled={!canSubmit}
+            loading={submitting}
             data-testid="customer-form-submit"
-            style={{ padding: '0.625rem 1.25rem' }}
           >
-            {submitting ? 'Saving…' : isEdit ? 'Save changes' : 'Create customer'}
-          </button>
-          <button
+            {submitting ? t('common.saving') : isEdit ? t('common.save') : t('common.create')}
+          </Button>
+          <Button
             type="button"
+            variant="secondary"
             onClick={handleCancel}
             disabled={submitting}
             data-testid="customer-form-cancel"
-            style={{ padding: '0.625rem 1.25rem' }}
           >
-            Cancel
-          </button>
+            {t('common.cancel')}
+          </Button>
         </div>
       </form>
     </main>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Field
-// ---------------------------------------------------------------------------
-
-interface FieldProps {
+interface TextFieldProps {
   readonly id: string;
   readonly label: string;
   readonly value: string;
@@ -350,24 +256,25 @@ interface FieldProps {
   readonly required?: boolean;
   readonly error: string | undefined;
   readonly inputMode?: 'text' | 'tel';
+  readonly optionalText?: string;
 }
 
-function Field(props: FieldProps): ReactElement {
-  const errorId = props.error !== undefined ? `${props.id}-error` : undefined;
+function TextField(props: TextFieldProps): ReactElement {
+  const hasError = props.error !== undefined;
+  const errorId = hasError ? `${props.id}-error` : undefined;
 
   return (
-    <div style={{ marginBottom: '0.875rem' }}>
-      <label
-        htmlFor={props.id}
-        style={{ display: 'block', marginBottom: '0.25rem' }}
-      >
-        {props.label}
-        {props.required === true ? <span aria-hidden="true"> *</span> : null}
-      </label>
-      <input
+    <Field
+      label={props.label}
+      htmlFor={props.id}
+      {...(props.required !== true ? { optional: true } : {})}
+      {...(props.optionalText !== undefined ? { optionalText: props.optionalText } : {})}
+    >
+      <Input
         id={props.id}
         type="text"
-        aria-invalid={props.error !== undefined}
+        invalid={hasError}
+        aria-invalid={hasError}
         {...(errorId !== undefined ? { 'aria-describedby': errorId } : {})}
         required={props.required === true}
         value={props.value}
@@ -375,27 +282,17 @@ function Field(props: FieldProps): ReactElement {
           props.onChange(e.target.value);
         }}
         {...(props.inputMode !== undefined ? { inputMode: props.inputMode } : {})}
-        style={{
-          width: '100%',
-          padding: '0.5rem',
-          boxSizing: 'border-box',
-          ...(props.error !== undefined ? { borderColor: '#c33' } : {}),
-        }}
       />
-      {props.error !== undefined ? (
-        <div
+      {hasError ? (
+        <span
           id={errorId}
           role="alert"
           data-testid={`${props.id}-error`}
-          style={{
-            marginTop: '0.25rem',
-            color: '#c33',
-            fontSize: '0.875rem',
-          }}
+          className="field__error"
         >
           {props.error}
-        </div>
+        </span>
       ) : null}
-    </div>
+    </Field>
   );
 }

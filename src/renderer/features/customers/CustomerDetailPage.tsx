@@ -1,63 +1,29 @@
 /**
- * Customer detail page (task 9.2, Phase 9).
- *
- * Shows the customer record (name, phone, created-at) and a paginated
- * page of the customer's sale history (Req 7.3, ordered by
- * `(createdAt DESC, id)`). The detail data is fetched via the
- * `customers:detail` channel which returns
- * `{ customer, history: ListResponse<SaleSummaryDTO> }` in one
- * round trip.
- *
- * Pagination flow: the first page comes back with the customer
- * record. When the user clicks "Load more", the renderer re-calls
- * the same channel with the previous response's `nextCursor` baked
- * into `req.history.cursor`; the customer slice is identical on
- * every response so we just append the new rows to the local
- * accumulated buffer. Walking pages stops when `nextCursor === null`
- * (Req 16.2).
- *
- * Role gating (Req 8.3): Admin and Cashier may both browse customer
- * detail. Cashiers do not see the Edit button (`onEdit` is undefined)
- * because the dedicated management form is Admin-only per task 9.2.
- *
- * Validates: Requirements 7.1, 7.3, 8.3, 16.1, 16.2, 16.3.
+ * Customer detail page: customer record plus a paginated, cursor-walked
+ * page of the customer's sale history via `customers:detail`. Req 7.1,
+ * 7.3, 8.3, 16.1, 16.2, 16.3.
  */
 
-import {
-  useCallback,
-  useEffect,
-  useState,
-  type ReactElement,
-} from 'react';
+import { useCallback, useEffect, useState, type ReactElement } from 'react';
 
+import { Button, EmptyState, Spinner } from '@renderer/components/ui';
+import { formatDate, formatDateTime, formatMoney, useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 
-import type {
-  CustomerDTO,
-  SaleSummaryDTO,
-} from '@shared/dto/index';
+import type { CustomerDTO, SaleSummaryDTO } from '@shared/dto/index';
 import type { ErrorEnvelope } from '@shared/result';
-
-// ---------------------------------------------------------------------------
-// Props
-// ---------------------------------------------------------------------------
 
 export interface CustomerDetailPageProps {
   readonly customerId: string;
   /** Called when the user clicks "Back" to return to the list view. */
   readonly onClose: () => void;
   /**
-   * Optional "edit" entry point. When provided, renders an Edit
-   * button in the header that hands the loaded customer DTO to the
-   * parent so it can switch to the form view without a second
-   * fetch. Omitted by callers that lack write permission (Cashier).
+   * Optional "edit" entry point. When provided, renders an Edit button
+   * that hands the loaded customer DTO to the parent. Omitted by callers
+   * that lack write permission (Cashier).
    */
   readonly onEdit?: (customer: CustomerDTO) => void;
 }
-
-// ---------------------------------------------------------------------------
-// Internal state shape
-// ---------------------------------------------------------------------------
 
 interface DetailState {
   readonly customer: CustomerDTO | null;
@@ -70,15 +36,14 @@ interface DetailState {
 
 const HISTORY_PAGE_SIZE = 20;
 
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
+const HISTORY_GRID_COLUMNS = '12rem 12rem 1fr 8rem';
 
 export function CustomerDetailPage({
   customerId,
   onClose,
   onEdit,
 }: CustomerDetailPageProps): ReactElement {
+  const t = useT();
   const api = useApi();
 
   const [state, setState] = useState<DetailState>({
@@ -91,8 +56,7 @@ export function CustomerDetailPage({
   });
 
   // Single fetch path used by both initial load and "Load more". The
-  // customer slice on the response is identical across pages, but
-  // the rows append to the accumulated buffer.
+  // customer slice is identical across pages; rows append to the buffer.
   const fetchPage = useCallback(
     async (cursor: string | null, isReset: boolean): Promise<void> => {
       setState((prev) => ({ ...prev, isLoading: true, error: null }));
@@ -121,7 +85,6 @@ export function CustomerDetailPage({
     [api, customerId],
   );
 
-  // Initial load on mount + on customerId change.
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -138,95 +101,94 @@ export function CustomerDetailPage({
     void fetchPage(state.nextCursor, false);
   }, [fetchPage, state.isLoading, state.nextCursor]);
 
-  // ----- Error / loading branches ----------------------------------------
   if (state.error !== null && state.customer === null) {
     return <NotFoundOrError error={state.error} onBack={onClose} />;
   }
 
   if (state.customer === null) {
     return (
-      <main
-        style={{
-          fontFamily: 'system-ui, sans-serif',
-          padding: '2rem',
-          textAlign: 'center',
-          color: '#555',
-        }}
-        data-testid="customer-detail-loading"
-      >
-        Loading customer…
+      <main className="page" data-testid="customer-detail-loading">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 'var(--space-3)',
+            color: 'var(--color-muted)',
+            padding: 'var(--space-10)',
+          }}
+        >
+          <Spinner />
+          {t('common.loading')}
+        </div>
       </main>
     );
   }
 
   const customer = state.customer;
+  const showingLabel =
+    state.totalCount !== undefined
+      ? `${t('common.showing')} ${String(state.rows.length)} ${t('common.of')} ${String(state.totalCount)}`
+      : `${t('common.showing')} ${String(state.rows.length)}${state.nextCursor === null ? '' : '+'}`;
+
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '64rem',
-        margin: '0 auto',
-      }}
-    >
-      <header
+    <main data-testid="customer-detail-page" className="page">
+      <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '1rem',
-          marginBottom: '1rem',
+          gap: 'var(--space-4)',
+          marginBottom: 'var(--space-6)',
         }}
       >
-        <button
+        <Button
           type="button"
+          variant="secondary"
           onClick={onClose}
           data-testid="customer-detail-back"
-          style={{ padding: '0.375rem 0.75rem' }}
         >
-          ← Back
-        </button>
+          {t('common.back')}
+        </Button>
         {onEdit !== undefined ? (
-          <button
+          <Button
             type="button"
+            variant="secondary"
             onClick={() => {
               onEdit(customer);
             }}
             data-testid="customer-detail-edit"
-            style={{ padding: '0.375rem 0.75rem' }}
           >
-            Edit
-          </button>
+            {t('common.edit')}
+          </Button>
         ) : null}
-      </header>
+      </div>
 
       <section
         aria-label="Customer"
         data-testid="customer-detail-card"
-        style={{
-          padding: '1rem',
-          border: '1px solid #ddd',
-          borderRadius: 4,
-          background: '#fafafa',
-          marginBottom: '1.5rem',
-        }}
+        className="card card--pad"
+        style={{ marginBottom: 'var(--space-6)' }}
       >
-        <h1 style={{ margin: '0 0 0.5rem 0' }} data-testid="customer-detail-name">
+        <h1
+          style={{ marginBottom: 'var(--space-3)' }}
+          data-testid="customer-detail-name"
+        >
           {customer.name}
         </h1>
         <dl
           style={{
             display: 'grid',
             gridTemplateColumns: '8rem 1fr',
-            gap: '0.5rem',
+            gap: 'var(--space-2)',
             margin: 0,
           }}
         >
-          <dt style={{ color: '#555' }}>Phone</dt>
+          <dt style={{ color: 'var(--color-muted)' }}>{t('common.phone')}</dt>
           <dd style={{ margin: 0 }} data-testid="customer-detail-phone">
             {customer.phone ?? '—'}
           </dd>
-          <dt style={{ color: '#555' }}>Created</dt>
+          <dt style={{ color: 'var(--color-muted)' }}>Created</dt>
           <dd
             style={{ margin: 0 }}
             data-testid="customer-detail-created"
@@ -238,21 +200,16 @@ export function CustomerDetailPage({
       </section>
 
       <section aria-label="Sale history">
-        <h2 style={{ marginBottom: '0.5rem' }}>Sale history</h2>
-        <p style={{ color: '#555', marginTop: 0, marginBottom: '0.75rem' }}>
-          {state.totalCount !== undefined
-            ? `Showing ${String(state.rows.length)} of ${String(state.totalCount)}`
-            : `Showing ${String(state.rows.length)}${
-                state.nextCursor === null ? '' : '+'
-              }`}
+        <h2 style={{ fontSize: 'var(--text-lg)', marginBottom: 'var(--space-2)' }}>
+          Sale history
+        </h2>
+        <p style={{ color: 'var(--color-muted)', marginTop: 0, marginBottom: 'var(--space-3)' }}>
+          {showingLabel}
         </p>
 
         {state.rows.length === 0 && !state.isLoading ? (
-          <div
-            data-testid="customer-detail-history-empty"
-            style={{ padding: '1.5rem', textAlign: 'center', color: '#666' }}
-          >
-            No sales recorded for this customer yet.
+          <div data-testid="customer-detail-history-empty">
+            <EmptyState title="No sales recorded for this customer yet." />
           </div>
         ) : (
           <SaleHistoryTable rows={state.rows} />
@@ -262,30 +219,25 @@ export function CustomerDetailPage({
           <div
             role="alert"
             data-testid="customer-detail-history-error"
-            style={{
-              marginTop: '0.5rem',
-              padding: '0.5rem 0.75rem',
-              border: '1px solid #c33',
-              color: '#c33',
-              background: '#fff5f5',
-              borderRadius: 4,
-            }}
+            className="alert alert--danger"
+            style={{ marginTop: 'var(--space-2)' }}
           >
             {state.error.code}: {state.error.message}
           </div>
         ) : null}
 
         {state.nextCursor !== null ? (
-          <div style={{ marginTop: '0.75rem', textAlign: 'center' }}>
-            <button
+          <div style={{ marginTop: 'var(--space-3)', textAlign: 'center' }}>
+            <Button
               type="button"
+              variant="secondary"
               onClick={loadMore}
               disabled={state.isLoading}
+              loading={state.isLoading}
               data-testid="customer-detail-load-more"
-              style={{ padding: '0.5rem 1rem' }}
             >
-              {state.isLoading ? 'Loading…' : 'Load more'}
-            </button>
+              {t('common.loadMore')}
+            </Button>
           </div>
         ) : null}
       </section>
@@ -293,25 +245,19 @@ export function CustomerDetailPage({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Sale history table (static — fits in the detail page; the customer
-// history is unlikely to exceed a few hundred rows so the shared
-// <VirtualizedTable> would be overkill here, mirroring the supplier
-// detail page's approach).
-// ---------------------------------------------------------------------------
-
 interface SaleHistoryTableProps {
   readonly rows: readonly SaleSummaryDTO[];
 }
 
 function SaleHistoryTable({ rows }: SaleHistoryTableProps): ReactElement {
+  const t = useT();
   return (
     <div
       role="table"
       data-testid="customer-detail-history-table"
       style={{
-        border: '1px solid #ddd',
-        borderRadius: 4,
+        border: '1px solid var(--color-border)',
+        borderRadius: 'var(--radius-lg)',
         overflow: 'hidden',
       }}
     >
@@ -319,18 +265,20 @@ function SaleHistoryTable({ rows }: SaleHistoryTableProps): ReactElement {
         role="row"
         style={{
           display: 'grid',
-          gridTemplateColumns: '12rem 12rem 1fr 8rem',
-          gap: '0.5rem',
-          padding: '0.5rem 0.75rem',
+          gridTemplateColumns: HISTORY_GRID_COLUMNS,
+          gap: 'var(--space-2)',
+          padding: 'var(--space-3) var(--space-4)',
           fontWeight: 600,
-          background: '#f7f7f7',
-          borderBottom: '1px solid #ddd',
+          fontSize: 'var(--text-sm)',
+          color: 'var(--color-muted)',
+          background: 'var(--color-surface)',
+          borderBottom: '1px solid var(--color-border)',
         }}
       >
-        <span>Date</span>
+        <span>{t('common.date')}</span>
         <span>Invoice</span>
         <span>Cashier</span>
-        <span style={{ textAlign: 'right' }}>Total</span>
+        <span style={{ textAlign: 'right' }}>{t('common.total')}</span>
       </div>
       {rows.map((r) => (
         <div
@@ -339,43 +287,22 @@ function SaleHistoryTable({ rows }: SaleHistoryTableProps): ReactElement {
           data-testid={`customer-detail-history-row-${r.id}`}
           style={{
             display: 'grid',
-            gridTemplateColumns: '12rem 12rem 1fr 8rem',
-            gap: '0.5rem',
-            padding: '0.5rem 0.75rem',
-            borderBottom: '1px solid #eee',
+            gridTemplateColumns: HISTORY_GRID_COLUMNS,
+            gap: 'var(--space-2)',
+            padding: 'var(--space-3) var(--space-4)',
+            borderBottom: '1px solid var(--color-border)',
           }}
         >
           <span title={r.createdAt}>{formatDateTime(r.createdAt)}</span>
-          <span style={{ color: '#555' }}>{r.serialNo}</span>
-          <span style={{ color: '#555' }}>{r.cashierName}</span>
-          <span
-            style={{
-              textAlign: 'right',
-              fontVariantNumeric: 'tabular-nums',
-            }}
-          >
-            {r.grandTotal}
+          <span style={{ color: 'var(--color-muted)' }}>{r.serialNo}</span>
+          <span style={{ color: 'var(--color-muted)' }}>{r.cashierName}</span>
+          <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+            {formatMoney(r.grandTotal)}
           </span>
         </div>
       ))}
     </div>
   );
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString();
-}
-
-function formatDateTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString();
 }
 
 interface NotFoundOrErrorProps {
@@ -384,37 +311,27 @@ interface NotFoundOrErrorProps {
 }
 
 function NotFoundOrError({ error, onBack }: NotFoundOrErrorProps): ReactElement {
+  const t = useT();
   const isNotFound =
     error.code === 'FK_VIOLATION' &&
     (error.details as { reason?: unknown } | undefined)?.reason === 'not_found';
 
   return (
-    <main
-      role="alert"
-      data-testid="customer-detail-error"
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '2rem',
-        maxWidth: '32rem',
-        margin: '4rem auto',
-        textAlign: 'center',
-        color: '#555',
-      }}
-    >
-      <h1 style={{ marginBottom: '0.5rem' }}>
-        {isNotFound ? 'Customer not found' : 'Failed to load customer'}
-      </h1>
-      <p style={{ marginBottom: '1rem' }}>
-        {isNotFound ? 'The customer may have been deleted.' : error.message}
-      </p>
-      <button
-        type="button"
-        onClick={onBack}
-        data-testid="customer-detail-error-back"
-        style={{ padding: '0.5rem 1rem' }}
-      >
-        Back to customers
-      </button>
+    <main role="alert" data-testid="customer-detail-error" className="page">
+      <EmptyState
+        title={isNotFound ? 'Customer not found' : 'Failed to load customer'}
+        description={isNotFound ? 'The customer may have been deleted.' : error.message}
+        action={
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={onBack}
+            data-testid="customer-detail-error-back"
+          >
+            {t('common.back')}
+          </Button>
+        }
+      />
     </main>
   );
 }

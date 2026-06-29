@@ -1,12 +1,7 @@
 /**
- * Monthly sales report page (task 10.8, Phase 10).
- *
- * Admin-only entry point for the `reports:monthlySales` channel
- * (`ReportService.monthlySales` in main, Phase 10 task 10.2).
- * Mirrors `DailySalesPage` minus the per-payment-method breakdown
- * (the monthly report is headline figures only — Req 9.2).
- *
- * Validates: Requirements 9.2, 9.5, 8.2.
+ * Monthly sales report page. Admin-only entry point for the
+ * `reports:monthlySales` channel: headline totals only (no
+ * per-payment-method breakdown), with CSV / PDF / Both export.
  */
 
 import {
@@ -19,13 +14,15 @@ import {
   type ReactElement,
 } from 'react';
 
+import { Alert, Field, Input, PageHeader } from '@renderer/components/ui';
+import { formatMoney, formatNumber, useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 import { useAuth } from '@renderer/lib/auth-context';
 
 import {
   ExportButtonRow,
-  ReportHeader,
-  ReportMessage,
+  ReportLoadError,
+  ReportLoading,
   TotalsCardGrid,
   formatLocalMonthInput,
   useReportExport,
@@ -34,31 +31,24 @@ import {
 import type { MonthlySalesReport } from '@shared/dto/index';
 import type { ErrorEnvelope } from '@shared/result';
 
-// ---------------------------------------------------------------------------
-// Top-level component (role gate)
-// ---------------------------------------------------------------------------
-
 export function MonthlySalesPage(): ReactElement {
   const { session } = useAuth();
+  const t = useT();
   if (session?.role !== 'Admin') {
     return (
-      <ReportMessage
-        testId="monthly-sales-permission-denied"
-        title="Permission denied"
-        body="The monthly sales report is restricted to the Admin role."
-        role="alert"
-      />
+      <main data-testid="monthly-sales-permission-denied" className="page">
+        <Alert tone="danger" title={t('error.permissionDenied')}>
+          {t('error.forbidden')}
+        </Alert>
+      </main>
     );
   }
   return <MonthlySalesPageInner />;
 }
 
-// ---------------------------------------------------------------------------
-// Page body
-// ---------------------------------------------------------------------------
-
 function MonthlySalesPageInner(): ReactElement {
   const api = useApi();
+  const t = useT();
   const idPrefix = useId();
 
   const [month, setMonth] = useState<string>(() =>
@@ -108,72 +98,38 @@ function MonthlySalesPageInner(): ReactElement {
     filter: exportFilter,
   });
 
+  const monthId = `${idPrefix}-month`;
+
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '64rem',
-        margin: '0 auto',
-      }}
-    >
-      <ReportHeader
-        title="Monthly sales report"
-        description="Headline totals for one calendar month (UTC window). Pick a month and use the export buttons to save the underlying detail rows as CSV or PDF."
+    <main data-testid="monthly-sales-page" className="page">
+      <PageHeader
+        title={t('reports.monthly')}
+        subtitle="Headline totals for one calendar month (UTC window). Pick a month and use the export buttons to save the underlying detail rows as CSV or PDF."
       />
 
       <section
         aria-label="Filters"
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '0.75rem',
-          alignItems: 'flex-end',
-          marginBottom: '1.5rem',
-        }}
+        style={{ maxWidth: '16rem', marginBottom: 'var(--space-6)' }}
       >
-        <label htmlFor={`${idPrefix}-month`} style={{ flex: '1 1 14rem' }}>
-          <span
-            style={{
-              display: 'block',
-              fontSize: '0.875rem',
-              marginBottom: '0.25rem',
-            }}
-          >
-            Month
-          </span>
-          <input
-            id={`${idPrefix}-month`}
+        <Field label={t('reports.month')} htmlFor={monthId}>
+          <Input
+            id={monthId}
             data-testid="monthly-sales-month"
             type="month"
             value={month}
             onChange={(e) => {
               setMonth(e.target.value);
             }}
-            style={{
-              width: '100%',
-              padding: '0.5rem',
-              boxSizing: 'border-box',
-            }}
           />
-        </label>
+        </Field>
       </section>
 
       {loadError !== null ? (
-        <ReportMessage
-          testId="monthly-sales-load-error"
-          title={`Failed to load report (${loadError.code})`}
-          body={loadError.message}
-          tone="error"
-        />
+        <ReportLoadError testId="monthly-sales-load-error" error={loadError} />
       ) : null}
 
       {isLoading && report === null ? (
-        <ReportMessage
-          testId="monthly-sales-loading"
-          title="Loading…"
-          body="Computing monthly sales totals."
-        />
+        <ReportLoading testId="monthly-sales-loading" />
       ) : null}
 
       {report !== null ? (
@@ -181,23 +137,24 @@ function MonthlySalesPageInner(): ReactElement {
           testId="monthly-sales-totals"
           cards={[
             {
-              label: 'Sales count',
-              value: String(report.salesCount),
+              label: t('reports.salesCount'),
+              value: formatNumber(report.salesCount),
               testId: 'monthly-sales-card-count',
             },
             {
-              label: 'Total revenue',
-              value: report.totalRevenue,
+              label: t('reports.revenue'),
+              value: formatMoney(report.totalRevenue),
               testId: 'monthly-sales-card-revenue',
+              accent: true,
             },
             {
-              label: 'Total tax',
-              value: report.totalTax,
+              label: t('reports.taxCollected'),
+              value: formatMoney(report.totalTax),
               testId: 'monthly-sales-card-tax',
             },
             {
-              label: 'Total discount',
-              value: report.totalDiscount,
+              label: t('reports.discountsGiven'),
+              value: formatMoney(report.totalDiscount),
               testId: 'monthly-sales-card-discount',
             },
           ]}

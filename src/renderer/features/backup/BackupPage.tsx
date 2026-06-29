@@ -1,34 +1,6 @@
 /**
- * Backup management page (Phase 11, task 11.7).
- *
- * Admin-only entry point under settings for inspecting, creating,
- * and restoring snapshots of the live database. Uses the three
- * `backup:*` IPC channels:
- *
- *   - `backup:list`    Lists every `shop-YYYY-MM-DD.db` file under
- *                      the user-data backups directory. The page
- *                      loads the list on mount and refreshes it
- *                      after every action.
- *
- *   - `backup:now`     Triggers a manual `VACUUM INTO` snapshot on
- *                      demand. The button reports success/failure
- *                      inline and refreshes the list so the new
- *                      file appears at the top.
- *
- *   - `backup:restore` Per-row Restore button. On click, surfaces
- *                      a confirmation modal naming the snapshot;
- *                      on confirm, fires the IPC and reports the
- *                      replay telemetry inline. Restore is
- *                      destructive (overwrites shop.db) so the
- *                      confirmation is mandatory.
- *
- * Role gating (Req 8.2): only the `Admin` role reaches the page.
- * Cashiers — and unauthenticated renderers — see a permission-
- * denied surface instead. Defence-in-depth: the IPC matrix denies
- * `backup:*` for cashiers (writes an `rbac.deny` audit row,
- * Req 8.4), but rendering the page for a role that cannot save it
- * would be a confusing UX.
- *
+ * Backup management page: admin-only inspection, creation, and
+ * restore of database snapshots over the `backup:*` IPC channels.
  * Validates: Requirements 8.2, 10.1, 10.2.
  */
 
@@ -37,16 +9,22 @@ import {
   useEffect,
   useState,
   type ReactElement,
+  type ReactNode,
 } from 'react';
 
+import {
+  Alert,
+  Button,
+  Card,
+  EmptyState,
+  PageHeader,
+  Spinner,
+} from '@renderer/components/ui';
+import { formatDateTime, useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 import { useAuth } from '@renderer/lib/auth-context';
 
 import type { ErrorEnvelope } from '@shared/result';
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 interface SnapshotRow {
   readonly filename: string;
@@ -61,15 +39,6 @@ interface RestoreNotice {
   readonly appliedCount: number;
 }
 
-// ---------------------------------------------------------------------------
-// Top-level component (role gate)
-// ---------------------------------------------------------------------------
-
-/**
- * Public entry point. Splits the role gate from the page body so
- * the body's hooks don't violate React's hooks-order invariant
- * across the gated branch.
- */
 export function BackupPage(): ReactElement {
   const { session } = useAuth();
   if (session?.role !== 'Admin') {
@@ -78,61 +47,27 @@ export function BackupPage(): ReactElement {
   return <BackupPageInner />;
 }
 
-// ---------------------------------------------------------------------------
-// Permission-denied fallback
-// ---------------------------------------------------------------------------
-
 function PermissionDenied(): ReactElement {
+  const t = useT();
   return (
-    <main
-      role="alert"
-      data-testid="backup-permission-denied"
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '2rem',
-        maxWidth: '32rem',
-        margin: '4rem auto',
-        textAlign: 'center',
-        color: '#555',
-      }}
-    >
-      <h1 style={{ marginBottom: '0.5rem' }}>Permission denied</h1>
-      <p>Backup management is restricted to the Admin role.</p>
+    <main data-testid="backup-permission-denied" className="page">
+      <Alert tone="danger" title={t('error.permissionDenied')}>
+        {t('error.forbidden')}
+      </Alert>
     </main>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Format a byte count into a human-friendly string (KB/MB).
- * Snapshots are typically tens of MB; we keep two decimal places
- * so the operator can compare same-day sizes precisely.
- */
+/** Format a byte count into a human-friendly KB/MB string. */
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-/**
- * Format an ISO timestamp into a locale-friendly string. Falls
- * back to the raw string when parsing fails.
- */
-function formatTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleString();
-}
-
-// ---------------------------------------------------------------------------
-// Page body
-// ---------------------------------------------------------------------------
-
 function BackupPageInner(): ReactElement {
   const api = useApi();
+  const t = useT();
 
   // ----- List state ------------------------------------------------------
   const [isLoading, setIsLoading] = useState(true);
@@ -164,12 +99,10 @@ function BackupPageInner(): ReactElement {
     setIsLoading(false);
   }, [api]);
 
-  // ----- Initial load ----------------------------------------------------
   useEffect(() => {
     void reload();
   }, [reload]);
 
-  // ----- Backup now ------------------------------------------------------
   const handleBackupNow = useCallback((): void => {
     if (isBackingUp) return;
 
@@ -192,7 +125,6 @@ function BackupPageInner(): ReactElement {
     })();
   }, [api, isBackingUp, reload]);
 
-  // ----- Restore (with confirmation) -------------------------------------
   const beginRestore = useCallback((row: SnapshotRow): void => {
     setPendingRestore(row);
     setRestoreError(null);
@@ -231,137 +163,131 @@ function BackupPageInner(): ReactElement {
   }, [api, isRestoring, pendingRestore, reload]);
 
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '48rem',
-        margin: '0 auto',
-      }}
-    >
-      <h1 style={{ marginBottom: '0.5rem' }}>Backups</h1>
-      <p style={{ marginBottom: '1.5rem', color: '#555' }}>
-        Snapshots of the live database. Daily snapshots are taken automatically;
-        use Backup now to take an on-demand snapshot. Restoring overwrites the
-        current database and replays the journal forward — only restore when
-        recovery is needed.
-      </p>
-
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-        <button
-          type="button"
-          disabled={isBackingUp}
-          onClick={handleBackupNow}
-          data-testid="backup-now"
-          style={{ padding: '0.625rem 1.25rem' }}
-        >
-          {isBackingUp ? 'Backing up…' : 'Backup now'}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            void reload();
-          }}
-          disabled={isLoading}
-          data-testid="backup-refresh"
-          style={{ padding: '0.625rem 1.25rem' }}
-        >
-          {isLoading ? 'Refreshing…' : 'Refresh'}
-        </button>
-      </div>
+    <main data-testid="backup-page" className="page" style={{ maxWidth: '768px' }}>
+      <PageHeader
+        title={t('backup.title')}
+        subtitle={t('backup.subtitle')}
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="primary"
+              loading={isBackingUp}
+              onClick={handleBackupNow}
+              data-testid="backup-now"
+            >
+              {isBackingUp ? 'Backing up…' : t('backup.now')}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              loading={isLoading}
+              onClick={() => {
+                void reload();
+              }}
+              data-testid="backup-refresh"
+            >
+              {isLoading ? 'Refreshing…' : t('common.refresh')}
+            </Button>
+          </>
+        }
+      />
 
       {/* Backup-now status */}
       {backupError !== null ? (
-        <Banner kind="error" testId="backup-now-error">
-          <strong>Backup failed ({backupError.code})</strong>
-          <div>{backupError.message}</div>
-        </Banner>
+        <div data-testid="backup-now-error" style={{ marginBottom: 'var(--space-4)' }}>
+          <Alert tone="danger" title={`Backup failed (${backupError.code})`}>
+            {backupError.message}
+          </Alert>
+        </div>
       ) : null}
       {backupNotice !== null ? (
-        <Banner kind="success" testId="backup-now-success">
-          <strong>Snapshot created</strong>
-          <div>
-            Saved to <code>{backupNotice.path}</code>
-          </div>
-        </Banner>
+        <SuccessNotice testId="backup-now-success" title="Snapshot created">
+          Saved to <code>{backupNotice.path}</code>
+        </SuccessNotice>
       ) : null}
 
       {/* Restore status */}
       {restoreError !== null ? (
-        <Banner kind="error" testId="backup-restore-error">
-          <strong>Restore failed ({restoreError.code})</strong>
-          <div>{restoreError.message}</div>
-        </Banner>
+        <div data-testid="backup-restore-error" style={{ marginBottom: 'var(--space-4)' }}>
+          <Alert tone="danger" title={`Restore failed (${restoreError.code})`}>
+            {restoreError.message}
+          </Alert>
+        </div>
       ) : null}
       {restoreNotice !== null ? (
-        <Banner kind="success" testId="backup-restore-success">
-          <strong>Restore complete</strong>
-          <div>
-            Replayed {restoreNotice.appliedCount} entries across{' '}
-            {restoreNotice.batchCount} batches.
-          </div>
-        </Banner>
+        <SuccessNotice testId="backup-restore-success" title="Restore complete">
+          Replayed {restoreNotice.appliedCount} entries across{' '}
+          {restoreNotice.batchCount} batches.
+        </SuccessNotice>
       ) : null}
 
       {/* List */}
       {loadError !== null ? (
-        <Banner kind="error" testId="backup-list-error">
-          <strong>Could not list snapshots ({loadError.code})</strong>
-          <div>{loadError.message}</div>
-        </Banner>
+        <div data-testid="backup-list-error" style={{ marginBottom: 'var(--space-4)' }}>
+          <Alert tone="danger" title={`Could not list snapshots (${loadError.code})`}>
+            {loadError.message}
+          </Alert>
+        </div>
       ) : null}
 
       {isLoading ? (
-        <p data-testid="backup-list-loading">Loading snapshots…</p>
-      ) : snapshots.length === 0 ? (
-        <p data-testid="backup-list-empty" style={{ color: '#555' }}>
-          No snapshots yet. Click Backup now to create the first one.
-        </p>
-      ) : (
-        <table
-          data-testid="backup-list"
+        <p
+          data-testid="backup-list-loading"
           style={{
-            width: '100%',
-            borderCollapse: 'collapse',
-            border: '1px solid #ddd',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-2)',
+            color: 'var(--color-muted)',
           }}
         >
-          <thead>
-            <tr style={{ background: '#f5f5f5', textAlign: 'left' }}>
-              <th style={{ padding: '0.5rem' }}>File</th>
-              <th style={{ padding: '0.5rem' }}>Taken at</th>
-              <th style={{ padding: '0.5rem' }}>Size</th>
-              <th style={{ padding: '0.5rem' }}>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {snapshots.map((row) => (
-              <tr
-                key={row.path}
-                data-testid="backup-row"
-                style={{ borderTop: '1px solid #eee' }}
-              >
-                <td style={{ padding: '0.5rem' }}>
-                  <code>{row.filename}</code>
-                </td>
-                <td style={{ padding: '0.5rem' }}>{formatTimestamp(row.takenAt)}</td>
-                <td style={{ padding: '0.5rem' }}>{formatSize(row.sizeBytes)}</td>
-                <td style={{ padding: '0.5rem' }}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      beginRestore(row);
-                    }}
-                    data-testid="backup-restore"
-                    style={{ padding: '0.375rem 0.75rem' }}
-                  >
-                    Restore
-                  </button>
-                </td>
+          <Spinner />
+          {t('common.loading')}
+        </p>
+      ) : snapshots.length === 0 ? (
+        <div data-testid="backup-list-empty">
+          <EmptyState
+            title={t('backup.empty')}
+            description="Click Backup now to create the first one."
+          />
+        </div>
+      ) : (
+        <Card pad={false}>
+          <table data-testid="backup-list" className="table">
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>{t('backup.takenAt')}</th>
+                <th>{t('backup.size')}</th>
+                <th>{t('common.actions')}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {snapshots.map((row) => (
+                <tr key={row.path} data-testid="backup-row">
+                  <td>
+                    <code>{row.filename}</code>
+                  </td>
+                  <td>{formatDateTime(row.takenAt)}</td>
+                  <td>{formatSize(row.sizeBytes)}</td>
+                  <td>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        beginRestore(row);
+                      }}
+                      data-testid="backup-restore"
+                    >
+                      {t('backup.restore')}
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
       )}
 
       {/* Confirmation modal */}
@@ -379,94 +305,73 @@ function BackupPageInner(): ReactElement {
             alignItems: 'center',
             justifyContent: 'center',
             zIndex: 1000,
+            padding: 'var(--space-4)',
           }}
         >
-          <div
-            style={{
-              background: '#fff',
-              borderRadius: 6,
-              padding: '1.5rem',
-              maxWidth: '32rem',
-              width: '100%',
-              boxShadow: '0 10px 30px rgba(0,0,0,0.2)',
-            }}
-          >
-            <h2 id="backup-confirm-title" style={{ marginTop: 0 }}>
+          <Card style={{ maxWidth: '32rem', width: '100%' }}>
+            <h2
+              id="backup-confirm-title"
+              style={{ marginTop: 0, fontSize: 'var(--text-lg)' }}
+            >
               Restore from {pendingRestore.filename}?
             </h2>
-            <p style={{ color: '#555' }}>
-              This will overwrite the current database with the selected
-              snapshot, then replay the journal forward. Any work performed
-              after this snapshot was taken will be re-applied automatically;
-              work that was never journaled will be lost. This action cannot
-              be undone.
-            </p>
+            <p style={{ color: 'var(--color-muted)' }}>{t('backup.restoreConfirm')}</p>
             <div
               style={{
                 display: 'flex',
-                gap: '0.5rem',
+                gap: 'var(--space-2)',
                 justifyContent: 'flex-end',
+                marginTop: 'var(--space-6)',
               }}
             >
-              <button
+              <Button
                 type="button"
+                variant="secondary"
                 onClick={cancelRestore}
                 disabled={isRestoring}
                 data-testid="backup-restore-cancel"
-                style={{ padding: '0.625rem 1.25rem' }}
               >
-                Cancel
-              </button>
-              <button
+                {t('common.cancel')}
+              </Button>
+              <Button
                 type="button"
+                variant="danger"
+                loading={isRestoring}
                 onClick={confirmRestore}
-                disabled={isRestoring}
                 data-testid="backup-restore-confirm-btn"
-                style={{
-                  padding: '0.625rem 1.25rem',
-                  background: '#c33',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 4,
-                }}
               >
                 {isRestoring ? 'Restoring…' : 'Restore now'}
-              </button>
+              </Button>
             </div>
-          </div>
+          </Card>
         </div>
       ) : null}
     </main>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Banner — small inline status component
-// ---------------------------------------------------------------------------
-
-interface BannerProps {
-  readonly kind: 'success' | 'error';
+interface SuccessNoticeProps {
   readonly testId: string;
-  readonly children: React.ReactNode;
+  readonly title: string;
+  readonly children: ReactNode;
 }
 
-function Banner({ kind, testId, children }: BannerProps): ReactElement {
-  const isError = kind === 'error';
+/**
+ * Polite success banner. Uses the design-system alert styling but
+ * keeps `role="status"` so success messages are announced politely
+ * rather than assertively.
+ */
+function SuccessNotice({ testId, title, children }: SuccessNoticeProps): ReactElement {
   return (
     <div
-      role={isError ? 'alert' : 'status'}
-      aria-live={isError ? undefined : 'polite'}
+      className="alert alert--success"
+      role="status"
+      aria-live="polite"
       data-testid={testId}
-      style={{
-        marginBottom: '1rem',
-        padding: '0.75rem',
-        border: `1px solid ${isError ? '#c33' : '#2a8'}`,
-        color: isError ? '#c33' : '#1a6',
-        background: isError ? '#fff5f5' : '#f3fff7',
-        borderRadius: 4,
-      }}
+      style={{ marginBottom: 'var(--space-4)' }}
     >
-      {children}
+      <span className="alert__title">{title}</span>
+      <span>{children}</span>
     </div>
   );
 }

@@ -1,29 +1,3 @@
-/**
- * Supplier create / edit form (task 6.1, Phase 6).
- *
- * One form, two modes:
- *
- *   - Create mode (`supplier` prop omitted): all fields start blank,
- *     submit calls `suppliers:upsert` without an `id`.
- *   - Edit mode (`supplier` prop provided): fields seeded from the
- *     DTO, submit calls `suppliers:upsert` with the existing `id`.
- *
- * Validation strategy mirrors the products form:
- *   - Cheap client-side checks (required name, length bounds) gate
- *     the submit button. The button stays disabled until the form
- *     is internally consistent.
- *   - Per-field server errors come from the envelope:
- *       * `VALIDATION { field }` — inline next to the offending input.
- *       * `FK_VIOLATION { reason: 'not_found' }` — banner (the row
- *         vanished while the user was editing).
- *       * Anything else — generic banner with code + message.
- *
- * The Supplier model has no UNIQUE constraints on user-editable text
- * columns, so `UNIQUE_VIOLATION` is not part of this form's surface.
- *
- * Validates: Requirements 6.1, 6.2, 8.2.
- */
-
 import {
   useCallback,
   useId,
@@ -32,14 +6,20 @@ import {
   type ReactElement,
 } from 'react';
 
+import {
+  Alert,
+  Button,
+  Card,
+  Field,
+  Input,
+  PageHeader,
+  Textarea,
+} from '@renderer/components/ui';
+import { useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 
 import type { SupplierDTO, SupplierInput } from '@shared/dto/index';
 import type { ErrorEnvelope } from '@shared/result';
-
-// ---------------------------------------------------------------------------
-// Props
-// ---------------------------------------------------------------------------
 
 export interface SupplierFormPageProps {
   /** When provided the form opens in edit mode, pre-populated from the DTO. */
@@ -52,12 +32,8 @@ export interface SupplierFormPageProps {
   readonly onClose: (saved?: SupplierDTO) => void;
 }
 
-// ---------------------------------------------------------------------------
-// Form state
-// ---------------------------------------------------------------------------
-
-/** Bounds mirror `supplier.service.ts` so the renderer can give early
- *  feedback before submitting. */
+// Bounds mirror `supplier.service.ts` so the renderer can give early
+// feedback before submitting.
 const NAME_MIN = 1;
 const NAME_MAX = 100;
 const PHONE_MAX = 30;
@@ -80,10 +56,6 @@ function stateFromDTO(s: SupplierDTO): FormState {
     address: s.address ?? '',
   };
 }
-
-// ---------------------------------------------------------------------------
-// Validation
-// ---------------------------------------------------------------------------
 
 interface ClientErrors {
   readonly name?: string;
@@ -112,7 +84,6 @@ function hasErrors(errors: ClientErrors): boolean {
   return Object.keys(errors).length > 0;
 }
 
-/** Build a `SupplierInput` from validated form state. */
 function buildInput(state: FormState, existingId: string | undefined): SupplierInput {
   const trimmedPhone = state.phone.trim();
   const trimmedAddress = state.address.trim();
@@ -127,15 +98,6 @@ function buildInput(state: FormState, existingId: string | undefined): SupplierI
   return base;
 }
 
-// ---------------------------------------------------------------------------
-// Server-error reading
-// ---------------------------------------------------------------------------
-
-/**
- * Pull the offending field name out of an error envelope. The supplier
- * service writes `{ field: 'name' | 'phone' | 'address' }` for
- * VALIDATION envelopes.
- */
 function readErrorField(error: ErrorEnvelope): string | null {
   const details = error.details;
   if (details === undefined) return null;
@@ -144,15 +106,12 @@ function readErrorField(error: ErrorEnvelope): string | null {
   return field;
 }
 
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
-
 export function SupplierFormPage({
   supplier,
   onClose,
 }: SupplierFormPageProps): ReactElement {
   const api = useApi();
+  const t = useT();
   const idPrefix = useId();
   const isEdit = supplier !== undefined;
 
@@ -199,8 +158,8 @@ export function SupplierFormPage({
     onClose();
   }, [onClose]);
 
-  // Per-field server-error mapping. VALIDATION targets a specific
-  // field; everything else falls through to the page-level banner.
+  // VALIDATION targets a specific field; everything else falls through
+  // to the page-level banner.
   const serverField =
     serverError !== null && serverError.code === 'VALIDATION'
       ? readErrorField(serverError)
@@ -216,116 +175,111 @@ export function SupplierFormPage({
   };
 
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '40rem',
-        margin: '0 auto',
-      }}
-    >
-      <h1 style={{ marginBottom: '1rem' }}>
-        {isEdit ? 'Edit supplier' : 'New supplier'}
-      </h1>
+    <main className="page" style={{ maxWidth: '640px' }}>
+      <PageHeader title={isEdit ? t('suppliers.edit') : t('suppliers.new')} />
 
-      <form onSubmit={handleSubmit} noValidate>
-        <Field
-          id={`${idPrefix}-name`}
-          label="Name"
-          required
-          value={state.name}
-          onChange={(v) => {
-            setField('name', v);
-          }}
-          error={inlineMessage('name')}
-        />
+      <Card>
+        <form onSubmit={handleSubmit} noValidate>
+          <FormField
+            id={`${idPrefix}-name`}
+            label={t('common.name')}
+            required
+            value={state.name}
+            onChange={(v) => {
+              setField('name', v);
+            }}
+            error={inlineMessage('name')}
+          />
 
-        <Field
-          id={`${idPrefix}-phone`}
-          label="Phone (optional)"
-          value={state.phone}
-          onChange={(v) => {
-            setField('phone', v);
-          }}
-          error={inlineMessage('phone')}
-        />
+          <FormField
+            id={`${idPrefix}-phone`}
+            label={t('common.phone')}
+            optionalText={t('common.optional')}
+            optional
+            value={state.phone}
+            onChange={(v) => {
+              setField('phone', v);
+            }}
+            error={inlineMessage('phone')}
+          />
 
-        <Field
-          id={`${idPrefix}-address`}
-          label="Address (optional)"
-          value={state.address}
-          onChange={(v) => {
-            setField('address', v);
-          }}
-          error={inlineMessage('address')}
-          multiline
-        />
+          <FormField
+            id={`${idPrefix}-address`}
+            label="Address"
+            optionalText={t('common.optional')}
+            optional
+            value={state.address}
+            onChange={(v) => {
+              setField('address', v);
+            }}
+            error={inlineMessage('address')}
+            multiline
+          />
 
-        {serverError !== null && serverField === null ? (
+          {serverError !== null && serverField === null ? (
+            <div data-testid="supplier-form-banner" style={{ marginTop: 'var(--space-4)' }}>
+              <Alert tone="danger" title={serverError.code}>
+                {serverError.code === 'FK_VIOLATION'
+                  ? 'This supplier no longer exists.'
+                  : serverError.message}
+              </Alert>
+            </div>
+          ) : null}
+
           <div
-            role="alert"
-            data-testid="supplier-form-banner"
             style={{
-              marginTop: '1rem',
-              padding: '0.75rem',
-              border: '1px solid #c33',
-              color: '#c33',
-              background: '#fff5f5',
-              borderRadius: 4,
+              marginTop: 'var(--space-6)',
+              display: 'flex',
+              gap: 'var(--space-2)',
             }}
           >
-            <strong>{serverError.code}</strong>
-            <div>
-              {serverError.code === 'FK_VIOLATION'
-                ? 'This supplier no longer exists.'
-                : serverError.message}
-            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={!canSubmit}
+              loading={submitting}
+              data-testid="supplier-form-submit"
+            >
+              {submitting
+                ? t('common.saving')
+                : isEdit
+                  ? t('common.save')
+                  : t('common.create')}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={handleCancel}
+              disabled={submitting}
+              data-testid="supplier-form-cancel"
+            >
+              {t('common.cancel')}
+            </Button>
           </div>
-        ) : null}
-
-        <div style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem' }}>
-          <button
-            type="submit"
-            disabled={!canSubmit}
-            data-testid="supplier-form-submit"
-            style={{ padding: '0.625rem 1.25rem' }}
-          >
-            {submitting ? 'Saving…' : isEdit ? 'Save changes' : 'Create supplier'}
-          </button>
-          <button
-            type="button"
-            onClick={handleCancel}
-            disabled={submitting}
-            data-testid="supplier-form-cancel"
-            style={{ padding: '0.625rem 1.25rem' }}
-          >
-            Cancel
-          </button>
-        </div>
-      </form>
+        </form>
+      </Card>
     </main>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Field
-// ---------------------------------------------------------------------------
-
-interface FieldProps {
+interface FormFieldProps {
   readonly id: string;
   readonly label: string;
   readonly value: string;
   readonly onChange: (next: string) => void;
   readonly required?: boolean;
+  readonly optional?: boolean;
+  readonly optionalText?: string;
   readonly multiline?: boolean;
   readonly error: string | undefined;
 }
 
-function Field(props: FieldProps): ReactElement {
+function FormField(props: FormFieldProps): ReactElement {
   const errorId = props.error !== undefined ? `${props.id}-error` : undefined;
-  const sharedProps = {
+  const invalid = props.error !== undefined;
+  const shared = {
     id: props.id,
-    'aria-invalid': props.error !== undefined,
+    'aria-invalid': invalid,
     'aria-describedby': errorId,
     required: props.required === true,
     value: props.value,
@@ -334,35 +288,30 @@ function Field(props: FieldProps): ReactElement {
     ) => {
       props.onChange(e.target.value);
     },
-    style: {
-      width: '100%',
-      padding: '0.5rem',
-      boxSizing: 'border-box' as const,
-      borderColor: props.error !== undefined ? '#c33' : undefined,
-    },
   };
 
   return (
-    <div style={{ marginBottom: '0.875rem' }}>
-      <label htmlFor={props.id} style={{ display: 'block', marginBottom: '0.25rem' }}>
-        {props.label}
-        {props.required === true ? <span aria-hidden="true"> *</span> : null}
-      </label>
+    <Field
+      label={props.label}
+      htmlFor={props.id}
+      optional={props.optional === true}
+      {...(props.optionalText !== undefined ? { optionalText: props.optionalText } : {})}
+    >
       {props.multiline === true ? (
-        <textarea {...sharedProps} rows={3} maxLength={ADDRESS_MAX} />
+        <Textarea {...shared} rows={3} maxLength={ADDRESS_MAX} />
       ) : (
-        <input {...sharedProps} type="text" />
+        <Input {...shared} type="text" invalid={invalid} />
       )}
       {props.error !== undefined ? (
-        <div
+        <span
           id={errorId}
           role="alert"
           data-testid={`${props.id}-error`}
-          style={{ marginTop: '0.25rem', color: '#c33', fontSize: '0.875rem' }}
+          className="field__error"
         >
           {props.error}
-        </div>
+        </span>
       ) : null}
-    </div>
+    </Field>
   );
 }

@@ -163,7 +163,7 @@ describe('<DailySalesPage /> — load + render', () => {
     await waitFor(() => {
       expect(screen.getByTestId('daily-sales-card-count')).toHaveTextContent('12');
     });
-    expect(screen.getByTestId('daily-sales-card-revenue')).toHaveTextContent('1234.56');
+    expect(screen.getByTestId('daily-sales-card-revenue')).toHaveTextContent('1,234.56');
     expect(screen.getByTestId('daily-sales-card-tax')).toHaveTextContent('123.45');
     expect(screen.getByTestId('daily-sales-card-discount')).toHaveTextContent('45.67');
 

@@ -1,38 +1,3 @@
-/**
- * Product create / edit form (task 4.4, Phase 4).
- *
- * One form, two modes:
- *
- *   - Create mode (`product` prop omitted): all fields start blank,
- *     submit calls `products:upsert` without an `id`.
- *   - Edit mode (`product` prop provided by the list page row click):
- *     fields are seeded from the DTO, submit calls `products:upsert`
- *     with the existing `id`.
- *
- * The list page hands the full `ProductDTO` directly so the form does
- * not need a `products:get` channel — the IPC contract only exposes
- * `products:list`, `products:count`, and `products:upsert` today (Phase
- * 4 task 4.2). When a future change adds `products:get`, this component
- * can grow an `id`-only entry path without touching the submit logic.
- *
- * Validation strategy mirrors the LoginPage / SetupPage approach
- * already used in the codebase:
- *
- *   - Cheap client-side checks (required fields, non-negative prices)
- *     gate the submit button. The button stays disabled until the form
- *     is internally consistent.
- *   - All cross-record errors come from the server envelope:
- *       * `UNIQUE_VIOLATION` — service writes `{ field: 'sku' | 'barcode' }`.
- *       * `VALIDATION`       — service writes `{ field: <name> }`.
- *       * Anything else      — generic banner with code + message.
- *
- * Inline server errors are surfaced next to the offending input with
- * `aria-describedby` so screen-reader users hear them; the generic
- * banner uses `role="alert"`.
- *
- * Validates: Requirements 2.1, 2.2, 2.3, 2.5, 8.3.
- */
-
 import {
   useCallback,
   useEffect,
@@ -42,45 +7,39 @@ import {
   type ReactElement,
 } from 'react';
 
+import {
+  Alert,
+  Button,
+  Card,
+  Field,
+  Input,
+  PageHeader,
+  Select,
+} from '@renderer/components/ui';
+import { useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 
 import type { CategoryDTO, ProductDTO, ProductInput } from '@shared/dto/index';
 import type { ErrorEnvelope } from '@shared/result';
 
-// ---------------------------------------------------------------------------
-// Props
-// ---------------------------------------------------------------------------
-
 export interface ProductFormPageProps {
-  /**
-   * When provided, the form opens in edit mode pre-populated from the
-   * DTO. When omitted, the form opens in create mode with blank fields.
-   */
+  /** When provided the form opens in edit mode, pre-populated from the DTO. */
   readonly product?: ProductDTO;
   /**
-   * Optional category list. Passing it from the list page avoids a
-   * second `categories:list` round trip; if omitted, the form fetches
-   * its own copy on mount. (The dropdown is required by the form, so
-   * one of the two paths must populate it.)
+   * Optional category list. Passing it from the list page avoids a second
+   * `categories:list` round trip; if omitted, the form fetches its own copy
+   * on mount.
    */
   readonly categories?: readonly CategoryDTO[];
   /**
-   * Called when the user successfully submits, or clicks Cancel.
-   * Receives the resulting `ProductDTO` on success so the parent can
-   * trigger any post-submit work; receives `undefined` on cancel.
+   * Called when the user successfully submits, or clicks Cancel. Receives the
+   * resulting `ProductDTO` on success; receives `undefined` on cancel.
    */
   readonly onClose: (saved?: ProductDTO) => void;
 }
 
-// ---------------------------------------------------------------------------
-// Form state
-// ---------------------------------------------------------------------------
-
-/**
- * Each field is held as its raw string input. Numeric coercion happens
- * once at submit time so the user can type `12.` without the value
- * snapping back to `12` mid-edit.
- */
+// Each field is held as its raw string; numeric coercion happens once at
+// submit time so the user can type `12.` without snapping back to `12`.
 interface FormState {
   sku: string;
   name: string;
@@ -121,10 +80,6 @@ function stateFromDTO(p: ProductDTO): FormState {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Validation helpers
-// ---------------------------------------------------------------------------
-
 interface ClientErrors {
   readonly sku?: string;
   readonly name?: string;
@@ -139,11 +94,8 @@ interface ClientErrors {
 const DECIMAL_RE = /^\d+(\.\d+)?$/;
 const INT_RE = /^\d+$/;
 
-/**
- * Run the client-side guardrails. Server still validates everything —
- * this is just to gate the submit button and surface obvious typos
- * inline before round-tripping.
- */
+// Client-side guardrails gate the submit button; the server still validates
+// everything authoritatively.
 function validate(state: FormState): ClientErrors {
   const errors: { -readonly [K in keyof ClientErrors]?: string } = {};
   if (state.sku.trim().length === 0) errors.sku = 'SKU is required.';
@@ -172,10 +124,6 @@ function hasErrors(errors: ClientErrors): boolean {
   return Object.keys(errors).length > 0;
 }
 
-/**
- * Build a `ProductInput` from validated form state. Caller has already
- * confirmed the strings parse cleanly, so the coercions are safe.
- */
 function buildInput(state: FormState, existingId: string | undefined): ProductInput {
   const trimmedBarcode = state.barcode.trim();
   const base: ProductInput = {
@@ -195,17 +143,6 @@ function buildInput(state: FormState, existingId: string | undefined): ProductIn
   return base;
 }
 
-// ---------------------------------------------------------------------------
-// Server-error reading
-// ---------------------------------------------------------------------------
-
-/**
- * Pull the offending field name out of an error envelope. The product
- * service (`src/main/services/product.service.ts`) writes
- * `{ field: 'sku' | 'barcode' | ... }` for both `VALIDATION` and
- * `UNIQUE_VIOLATION` envelopes, which is the contract the renderer
- * relies on here.
- */
 function readErrorField(error: ErrorEnvelope): string | null {
   const details = error.details;
   if (details === undefined) return null;
@@ -214,16 +151,13 @@ function readErrorField(error: ErrorEnvelope): string | null {
   return field;
 }
 
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
-
 export function ProductFormPage({
   product,
   categories,
   onClose,
 }: ProductFormPageProps): ReactElement {
   const api = useApi();
+  const t = useT();
   const idPrefix = useId();
   const isEdit = product !== undefined;
 
@@ -233,11 +167,8 @@ export function ProductFormPage({
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<ErrorEnvelope | null>(null);
 
-  // ----- Categories source ------------------------------------------------
-  // Either supplied by the parent (cheap path) or fetched once here.
-  // The fetch runs exactly once per mount; the cancellation flag
-  // prevents a late response from clobbering state on an unmounted
-  // component.
+  // Either supplied by the parent (cheap path) or fetched once here. The
+  // cancellation flag prevents a late response clobbering an unmounted form.
   const [localCategories, setLocalCategories] = useState<readonly CategoryDTO[]>(
     categories ?? [],
   );
@@ -251,25 +182,19 @@ export function ProductFormPage({
       if (result.ok) {
         setLocalCategories(result.value.rows);
       }
-      // On error: leave the dropdown empty. The toast wrapper inside
-      // useApi() already surfaces INTERNAL / UNAUTHENTICATED envelopes;
-      // the form's category VALIDATION will fire on submit.
     })();
     return () => {
       cancelled = true;
     };
   }, [api, needsCategoryFetch]);
 
-  // ----- Field updaters ----------------------------------------------------
   const setField = useCallback(<K extends keyof FormState>(key: K, value: string): void => {
     setState((prev) => ({ ...prev, [key]: value }));
-    // Clear the server error for the affected field as soon as the user
-    // edits it — the next submit will re-issue the request and either
-    // confirm the fix or surface the error again.
+    // Clear the server error as soon as the user edits; the next submit
+    // re-issues the request and either confirms the fix or re-surfaces it.
     setServerError(null);
   }, []);
 
-  // ----- Submit ------------------------------------------------------------
   const clientErrors = validate(state);
   const canSubmit = !submitting && !hasErrors(clientErrors);
 
@@ -302,9 +227,8 @@ export function ProductFormPage({
     onClose();
   }, [onClose]);
 
-  // ----- Server-side per-field errors -------------------------------------
-  // For VALIDATION and UNIQUE_VIOLATION envelopes the service tells us
-  // which field tripped. Anything else lives in the page-level banner.
+  // For VALIDATION and UNIQUE_VIOLATION envelopes the service tells us which
+  // field tripped; anything else lives in the page-level banner.
   const serverField =
     serverError !== null &&
     (serverError.code === 'VALIDATION' || serverError.code === 'UNIQUE_VIOLATION')
@@ -323,262 +247,248 @@ export function ProductFormPage({
     return undefined;
   };
 
-  // ---- Render ------------------------------------------------------------
+  const barcodeError =
+    serverField === 'barcode' && serverError !== null
+      ? serverError.code === 'UNIQUE_VIOLATION'
+        ? 'This barcode is already in use.'
+        : serverError.message
+      : undefined;
+
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '40rem',
-        margin: '0 auto',
-      }}
-    >
-      <h1 style={{ marginBottom: '1rem' }}>
-        {isEdit ? 'Edit product' : 'New product'}
-      </h1>
+    <main className="page" style={{ maxWidth: '640px' }}>
+      <PageHeader title={isEdit ? t('products.edit') : t('products.new')} />
 
-      <form onSubmit={handleSubmit} noValidate>
-        <Field
-          id={`${idPrefix}-sku`}
-          label="SKU"
-          required
-          value={state.sku}
-          onChange={(v) => {
-            setField('sku', v);
-          }}
-          error={inlineMessage('sku')}
-        />
+      <Card>
+        <form onSubmit={handleSubmit} noValidate>
+          <ProductField
+            id={`${idPrefix}-sku`}
+            label={t('products.sku')}
+            required
+            value={state.sku}
+            onChange={(v) => {
+              setField('sku', v);
+            }}
+            error={inlineMessage('sku')}
+          />
 
-        <Field
-          id={`${idPrefix}-name`}
-          label="Name"
-          required
-          value={state.name}
-          onChange={(v) => {
-            setField('name', v);
-          }}
-          error={inlineMessage('name')}
-        />
+          <ProductField
+            id={`${idPrefix}-name`}
+            label={t('common.name')}
+            required
+            value={state.name}
+            onChange={(v) => {
+              setField('name', v);
+            }}
+            error={inlineMessage('name')}
+          />
 
-        <SelectField
-          id={`${idPrefix}-categoryId`}
-          label="Category"
-          required
-          value={state.categoryId}
-          onChange={(v) => {
-            setField('categoryId', v);
-          }}
-          options={localCategories}
-          error={inlineMessage('categoryId')}
-        />
+          <ProductSelectField
+            id={`${idPrefix}-categoryId`}
+            label={t('products.category')}
+            required
+            value={state.categoryId}
+            onChange={(v) => {
+              setField('categoryId', v);
+            }}
+            options={localCategories}
+            error={inlineMessage('categoryId')}
+          />
 
-        <Field
-          id={`${idPrefix}-barcode`}
-          label="Barcode (optional)"
-          value={state.barcode}
-          onChange={(v) => {
-            setField('barcode', v);
-          }}
-          error={
-            serverField === 'barcode' && serverError !== null
-              ? serverError.code === 'UNIQUE_VIOLATION'
-                ? 'This barcode is already in use.'
-                : serverError.message
-              : undefined
-          }
-        />
+          <ProductField
+            id={`${idPrefix}-barcode`}
+            label={t('products.barcode')}
+            optionalText={t('common.optional')}
+            optional
+            value={state.barcode}
+            onChange={(v) => {
+              setField('barcode', v);
+            }}
+            error={barcodeError}
+          />
 
-        <Field
-          id={`${idPrefix}-buyPrice`}
-          label="Buy price"
-          required
-          inputMode="decimal"
-          value={state.buyPrice}
-          onChange={(v) => {
-            setField('buyPrice', v);
-          }}
-          error={inlineMessage('buyPrice')}
-        />
+          <ProductField
+            id={`${idPrefix}-buyPrice`}
+            label={t('products.buyPrice')}
+            required
+            inputMode="decimal"
+            value={state.buyPrice}
+            onChange={(v) => {
+              setField('buyPrice', v);
+            }}
+            error={inlineMessage('buyPrice')}
+          />
 
-        <Field
-          id={`${idPrefix}-sellPrice`}
-          label="Sell price"
-          required
-          inputMode="decimal"
-          value={state.sellPrice}
-          onChange={(v) => {
-            setField('sellPrice', v);
-          }}
-          error={inlineMessage('sellPrice')}
-        />
+          <ProductField
+            id={`${idPrefix}-sellPrice`}
+            label={t('products.sellPrice')}
+            required
+            inputMode="decimal"
+            value={state.sellPrice}
+            onChange={(v) => {
+              setField('sellPrice', v);
+            }}
+            error={inlineMessage('sellPrice')}
+          />
 
-        <Field
-          id={`${idPrefix}-taxRate`}
-          label="Tax rate"
-          required
-          inputMode="decimal"
-          value={state.taxRate}
-          onChange={(v) => {
-            setField('taxRate', v);
-          }}
-          error={inlineMessage('taxRate')}
-        />
+          <ProductField
+            id={`${idPrefix}-taxRate`}
+            label={t('products.taxRate')}
+            required
+            inputMode="decimal"
+            value={state.taxRate}
+            onChange={(v) => {
+              setField('taxRate', v);
+            }}
+            error={inlineMessage('taxRate')}
+          />
 
-        <Field
-          id={`${idPrefix}-warrantyMonths`}
-          label="Warranty (months)"
-          required
-          inputMode="numeric"
-          value={state.warrantyMonths}
-          onChange={(v) => {
-            setField('warrantyMonths', v);
-          }}
-          error={inlineMessage('warrantyMonths')}
-        />
+          <ProductField
+            id={`${idPrefix}-warrantyMonths`}
+            label={t('products.warranty')}
+            required
+            inputMode="numeric"
+            value={state.warrantyMonths}
+            onChange={(v) => {
+              setField('warrantyMonths', v);
+            }}
+            error={inlineMessage('warrantyMonths')}
+          />
 
-        <Field
-          id={`${idPrefix}-reorderLevel`}
-          label="Reorder level"
-          required
-          inputMode="numeric"
-          value={state.reorderLevel}
-          onChange={(v) => {
-            setField('reorderLevel', v);
-          }}
-          error={inlineMessage('reorderLevel')}
-        />
+          <ProductField
+            id={`${idPrefix}-reorderLevel`}
+            label={t('products.reorderLevel')}
+            required
+            inputMode="numeric"
+            value={state.reorderLevel}
+            onChange={(v) => {
+              setField('reorderLevel', v);
+            }}
+            error={inlineMessage('reorderLevel')}
+          />
 
-        {serverError !== null && serverField === null ? (
+          {serverError !== null && serverField === null ? (
+            <div data-testid="product-form-banner" style={{ marginTop: 'var(--space-4)' }}>
+              <Alert tone="danger" title={serverError.code}>
+                {serverError.message}
+              </Alert>
+            </div>
+          ) : null}
+
           <div
-            role="alert"
-            data-testid="product-form-banner"
             style={{
-              marginTop: '1rem',
-              padding: '0.75rem',
-              border: '1px solid #c33',
-              color: '#c33',
-              background: '#fff5f5',
-              borderRadius: 4,
+              marginTop: 'var(--space-6)',
+              display: 'flex',
+              gap: 'var(--space-2)',
             }}
           >
-            <strong>{serverError.code}</strong>
-            <div>{serverError.message}</div>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={!canSubmit}
+              loading={submitting}
+              data-testid="product-form-submit"
+            >
+              {submitting
+                ? t('common.saving')
+                : isEdit
+                  ? t('common.save')
+                  : t('common.create')}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={handleCancel}
+              disabled={submitting}
+              data-testid="product-form-cancel"
+            >
+              {t('common.cancel')}
+            </Button>
           </div>
-        ) : null}
-
-        <div style={{ marginTop: '1.5rem', display: 'flex', gap: '0.5rem' }}>
-          <button
-            type="submit"
-            disabled={!canSubmit}
-            data-testid="product-form-submit"
-            style={{ padding: '0.625rem 1.25rem' }}
-          >
-            {submitting ? 'Saving…' : isEdit ? 'Save changes' : 'Create product'}
-          </button>
-          <button
-            type="button"
-            onClick={handleCancel}
-            disabled={submitting}
-            data-testid="product-form-cancel"
-            style={{ padding: '0.625rem 1.25rem' }}
-          >
-            Cancel
-          </button>
-        </div>
-      </form>
+        </form>
+      </Card>
     </main>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Subcomponents
-// ---------------------------------------------------------------------------
-
-interface FieldProps {
+interface ProductFieldProps {
   readonly id: string;
   readonly label: string;
   readonly value: string;
   readonly onChange: (next: string) => void;
   readonly required?: boolean;
+  readonly optional?: boolean;
+  readonly optionalText?: string;
   readonly inputMode?: 'decimal' | 'numeric';
   /**
-   * Inline error message. Pass `undefined` to render no error. Typed as
-   * `string | undefined` (not optional) so callers can forward the
-   * result of a validation lookup without conditional spreads under
+   * Inline error message. Typed as `string | undefined` (not optional) so
+   * callers can forward a validation lookup directly under
    * `exactOptionalPropertyTypes`.
    */
   readonly error: string | undefined;
 }
 
-function Field(props: FieldProps): ReactElement {
+function ProductField(props: ProductFieldProps): ReactElement {
   const errorId = props.error !== undefined ? `${props.id}-error` : undefined;
+  const invalid = props.error !== undefined;
   return (
-    <div style={{ marginBottom: '0.875rem' }}>
-      <label htmlFor={props.id} style={{ display: 'block', marginBottom: '0.25rem' }}>
-        {props.label}
-        {props.required === true ? <span aria-hidden="true"> *</span> : null}
-      </label>
-      <input
+    <Field
+      label={props.label}
+      htmlFor={props.id}
+      optional={props.optional === true}
+      {...(props.optionalText !== undefined ? { optionalText: props.optionalText } : {})}
+    >
+      <Input
         id={props.id}
         type="text"
         required={props.required === true}
-        inputMode={props.inputMode}
-        aria-invalid={props.error !== undefined}
+        invalid={invalid}
+        aria-invalid={invalid}
         aria-describedby={errorId}
+        {...(props.inputMode !== undefined ? { inputMode: props.inputMode } : {})}
         value={props.value}
         onChange={(e) => {
           props.onChange(e.target.value);
         }}
-        style={{
-          width: '100%',
-          padding: '0.5rem',
-          boxSizing: 'border-box',
-          borderColor: props.error !== undefined ? '#c33' : undefined,
-        }}
       />
       {props.error !== undefined ? (
-        <div
+        <span
           id={errorId}
           role="alert"
           data-testid={`${props.id}-error`}
-          style={{ marginTop: '0.25rem', color: '#c33', fontSize: '0.875rem' }}
+          className="field__error"
         >
           {props.error}
-        </div>
+        </span>
       ) : null}
-    </div>
+    </Field>
   );
 }
 
-interface SelectFieldProps {
+interface ProductSelectFieldProps {
   readonly id: string;
   readonly label: string;
   readonly value: string;
   readonly onChange: (next: string) => void;
   readonly options: readonly CategoryDTO[];
   readonly required?: boolean;
-  /** Same shape as {@link FieldProps.error}. */
   readonly error: string | undefined;
 }
 
-function SelectField(props: SelectFieldProps): ReactElement {
+function ProductSelectField(props: ProductSelectFieldProps): ReactElement {
   const errorId = props.error !== undefined ? `${props.id}-error` : undefined;
+  const invalid = props.error !== undefined;
   return (
-    <div style={{ marginBottom: '0.875rem' }}>
-      <label htmlFor={props.id} style={{ display: 'block', marginBottom: '0.25rem' }}>
-        {props.label}
-        {props.required === true ? <span aria-hidden="true"> *</span> : null}
-      </label>
-      <select
+    <Field label={props.label} htmlFor={props.id}>
+      <Select
         id={props.id}
         required={props.required === true}
-        aria-invalid={props.error !== undefined}
+        invalid={invalid}
+        aria-invalid={invalid}
         aria-describedby={errorId}
         value={props.value}
         onChange={(e) => {
           props.onChange(e.target.value);
         }}
-        style={{ width: '100%', padding: '0.5rem', boxSizing: 'border-box' }}
       >
         <option value="">Select a category…</option>
         {props.options.map((c) => (
@@ -586,21 +496,17 @@ function SelectField(props: SelectFieldProps): ReactElement {
             {c.name}
           </option>
         ))}
-      </select>
+      </Select>
       {props.error !== undefined ? (
-        <div
+        <span
           id={errorId}
           role="alert"
           data-testid={`${props.id}-error`}
-          style={{ marginTop: '0.25rem', color: '#c33', fontSize: '0.875rem' }}
+          className="field__error"
         >
           {props.error}
-        </div>
+        </span>
       ) : null}
-    </div>
+    </Field>
   );
 }
-
-// ---------------------------------------------------------------------------
-// (no more internal helpers below)
-// ---------------------------------------------------------------------------

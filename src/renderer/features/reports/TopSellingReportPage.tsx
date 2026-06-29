@@ -1,18 +1,8 @@
 /**
- * Top-selling report page (task 10.8, Phase 10).
- *
- * Admin-only entry point for the `reports:topSelling` channel
- * (`ReportService.topSelling` in main, Phase 10 task 10.4). Returns
- * the products ordered by units sold (descending) within
- * `[dateFrom, dateTo]` (inclusive on both ends — Req 9.4).
- *
- * The service caps the result to `TOP_SELLING_MAX_LIMIT` (200), so
- * the preview table cannot exceed 200 rows in V1. Rendered through a
- * row-virtualized list anyway so the implementation stays consistent
- * with the design (Req 16.5) and extending the limit later does not
- * require revisiting this page.
- *
- * Validates: Requirements 9.4, 9.5, 8.2, 16.5.
+ * Top-selling report page. Admin-only entry point for the
+ * `reports:topSelling` channel: products ranked by units sold within an
+ * inclusive date range (default last 30 days), with CSV / PDF / Both
+ * export. The preview is row-virtualized.
  */
 
 import {
@@ -26,13 +16,21 @@ import {
 } from 'react';
 import { List, type RowComponentProps } from 'react-window';
 
+import {
+  Alert,
+  EmptyState,
+  Field,
+  Input,
+  PageHeader,
+} from '@renderer/components/ui';
+import { formatMoney, formatNumber, useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 import { useAuth } from '@renderer/lib/auth-context';
 
 import {
   ExportButtonRow,
-  ReportHeader,
-  ReportMessage,
+  ReportLoadError,
+  ReportLoading,
   formatLocalDateInput,
   subtractDays,
   useReportExport,
@@ -41,46 +39,34 @@ import {
 import type { TopSellingRow } from '@shared/dto/index';
 import type { ErrorEnvelope } from '@shared/result';
 
-// ---------------------------------------------------------------------------
-// Layout constants
-// ---------------------------------------------------------------------------
-
 const ROW_HEIGHT = 44;
 const TABLE_HEIGHT = 480;
 const ROW_GRID_COLUMNS = '12rem 1fr 8rem 8rem';
 
 const DEFAULT_RANGE_DAYS = 30;
 
-// ---------------------------------------------------------------------------
-// Top-level component (role gate)
-// ---------------------------------------------------------------------------
-
 export function TopSellingReportPage(): ReactElement {
   const { session } = useAuth();
+  const t = useT();
   if (session?.role !== 'Admin') {
     return (
-      <ReportMessage
-        testId="top-selling-permission-denied"
-        title="Permission denied"
-        body="The top-selling report is restricted to the Admin role."
-        role="alert"
-      />
+      <main data-testid="top-selling-permission-denied" className="page">
+        <Alert tone="danger" title={t('error.permissionDenied')}>
+          {t('error.forbidden')}
+        </Alert>
+      </main>
     );
   }
   return <TopSellingReportPageInner />;
 }
 
-// ---------------------------------------------------------------------------
-// Page body
-// ---------------------------------------------------------------------------
-
 function TopSellingReportPageInner(): ReactElement {
   const api = useApi();
+  const t = useT();
   const idPrefix = useId();
 
   // Default range: last 30 days inclusive of today. Computed once via
-  // `useState` initializers so the values do not silently roll over
-  // if the page sits open across midnight.
+  // `useState` initializers so the values do not roll over at midnight.
   const [dateFrom, setDateFrom] = useState<string>(() => {
     const today = new Date();
     return formatLocalDateInput(subtractDays(today, DEFAULT_RANGE_DAYS - 1));
@@ -140,18 +126,14 @@ function TopSellingReportPageInner(): ReactElement {
 
   const rowProps = useMemo<RowContext>(() => ({ rows }), [rows]);
 
+  const fromId = `${idPrefix}-from`;
+  const toId = `${idPrefix}-to`;
+
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '64rem',
-        margin: '0 auto',
-      }}
-    >
-      <ReportHeader
-        title="Top-selling report"
-        description="Products ranked by units sold within the selected date range. The default range is the last 30 days."
+    <main data-testid="top-selling-page" className="page">
+      <PageHeader
+        title={t('reports.topSelling')}
+        subtitle="Products ranked by units sold within the selected date range. The default range is the last 30 days."
       />
 
       <section
@@ -159,86 +141,53 @@ function TopSellingReportPageInner(): ReactElement {
         style={{
           display: 'flex',
           flexWrap: 'wrap',
-          gap: '0.75rem',
-          alignItems: 'flex-end',
-          marginBottom: '1.5rem',
+          gap: 'var(--space-4)',
+          marginBottom: 'var(--space-6)',
         }}
       >
-        <label htmlFor={`${idPrefix}-from`} style={{ flex: '1 1 12rem' }}>
-          <span
-            style={{
-              display: 'block',
-              fontSize: '0.875rem',
-              marginBottom: '0.25rem',
-            }}
-          >
-            From
-          </span>
-          <input
-            id={`${idPrefix}-from`}
-            data-testid="top-selling-date-from"
-            type="date"
-            value={dateFrom}
-            onChange={(e) => {
-              setDateFrom(e.target.value);
-            }}
-            style={{
-              width: '100%',
-              padding: '0.5rem',
-              boxSizing: 'border-box',
-            }}
-          />
-        </label>
-        <label htmlFor={`${idPrefix}-to`} style={{ flex: '1 1 12rem' }}>
-          <span
-            style={{
-              display: 'block',
-              fontSize: '0.875rem',
-              marginBottom: '0.25rem',
-            }}
-          >
-            To
-          </span>
-          <input
-            id={`${idPrefix}-to`}
-            data-testid="top-selling-date-to"
-            type="date"
-            value={dateTo}
-            onChange={(e) => {
-              setDateTo(e.target.value);
-            }}
-            style={{
-              width: '100%',
-              padding: '0.5rem',
-              boxSizing: 'border-box',
-            }}
-          />
-        </label>
+        <div style={{ flex: '1 1 12rem', maxWidth: '16rem' }}>
+          <Field label={t('common.from')} htmlFor={fromId}>
+            <Input
+              id={fromId}
+              data-testid="top-selling-date-from"
+              type="date"
+              value={dateFrom}
+              onChange={(e) => {
+                setDateFrom(e.target.value);
+              }}
+            />
+          </Field>
+        </div>
+        <div style={{ flex: '1 1 12rem', maxWidth: '16rem' }}>
+          <Field label={t('common.to')} htmlFor={toId}>
+            <Input
+              id={toId}
+              data-testid="top-selling-date-to"
+              type="date"
+              value={dateTo}
+              onChange={(e) => {
+                setDateTo(e.target.value);
+              }}
+            />
+          </Field>
+        </div>
       </section>
 
       {loadError !== null ? (
-        <ReportMessage
-          testId="top-selling-load-error"
-          title={`Failed to load report (${loadError.code})`}
-          body={loadError.message}
-          tone="error"
-        />
+        <ReportLoadError testId="top-selling-load-error" error={loadError} />
       ) : null}
 
       {isLoading && rows.length === 0 ? (
-        <ReportMessage
-          testId="top-selling-loading"
-          title="Loading…"
-          body="Computing top-selling products."
-        />
+        <ReportLoading testId="top-selling-loading" />
       ) : null}
 
       {rows.length === 0 && !isLoading && loadError === null ? (
-        <ReportMessage
-          testId="top-selling-empty"
-          title="No sales in this range"
-          body="No products were sold between the selected dates."
-        />
+        <div data-testid="top-selling-empty">
+          <EmptyState
+            title="No sales in this range"
+            description="No products were sold between the selected dates."
+          />
+        </div>
       ) : null}
 
       {rows.length > 0 ? (
@@ -265,11 +214,8 @@ function TopSellingReportPageInner(): ReactElement {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Header + virtualized row
-// ---------------------------------------------------------------------------
-
 function TopSellingTableHeader(): ReactElement {
+  const t = useT();
   return (
     <div
       role="row"
@@ -277,17 +223,19 @@ function TopSellingTableHeader(): ReactElement {
       style={{
         display: 'grid',
         gridTemplateColumns: ROW_GRID_COLUMNS,
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
+        gap: 'var(--space-2)',
+        padding: 'var(--space-3) var(--space-4)',
         fontWeight: 600,
-        background: '#f7f7f7',
-        borderBottom: '1px solid #ddd',
+        fontSize: 'var(--text-sm)',
+        color: 'var(--color-muted)',
+        background: 'var(--color-surface)',
+        borderBottom: '1px solid var(--color-border)',
       }}
     >
-      <span>SKU</span>
-      <span>Name</span>
-      <span style={{ textAlign: 'right' }}>Units sold</span>
-      <span style={{ textAlign: 'right' }}>Revenue</span>
+      <span>{t('products.sku')}</span>
+      <span>{t('common.name')}</span>
+      <span style={{ textAlign: 'right' }}>{t('reports.unitsSold')}</span>
+      <span style={{ textAlign: 'right' }}>{t('reports.revenue')}</span>
     </div>
   );
 }
@@ -310,32 +258,19 @@ function TopSellingRowItem(props: RowComponentProps<RowContext>): ReactElement |
         style={{
           display: 'grid',
           gridTemplateColumns: ROW_GRID_COLUMNS,
-          gap: '0.5rem',
-          padding: '0.5rem 0.75rem',
-          borderBottom: '1px solid #eee',
+          gap: 'var(--space-2)',
+          padding: 'var(--space-3) var(--space-4)',
+          borderBottom: '1px solid var(--color-border)',
           alignItems: 'center',
           height: '100%',
           boxSizing: 'border-box',
+          fontSize: 'var(--text-sm)',
         }}
       >
-        <span style={{ color: '#555' }}>{row.sku}</span>
+        <span style={{ color: 'var(--color-muted)' }}>{row.sku}</span>
         <span>{row.name}</span>
-        <span
-          style={{
-            textAlign: 'right',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {row.unitsSold}
-        </span>
-        <span
-          style={{
-            textAlign: 'right',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {row.revenue}
-        </span>
+        <span className="table__num">{formatNumber(row.unitsSold)}</span>
+        <span className="table__num">{formatMoney(row.revenue)}</span>
       </div>
     </div>
   );

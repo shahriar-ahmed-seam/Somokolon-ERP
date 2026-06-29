@@ -1,60 +1,8 @@
 /**
- * Manual stock adjustment page (task 5.4, Phase 5).
- *
- * Admin-only entry point for the `inventory:adjust` channel
- * (`InventoryService.adjust` in main, Phase 5 task 5.2). The renderer
- * surface mirrors the service's request shape:
- *
- *   - `productId`     — picked via a debounced typeahead over
- *                       `products:list` with a server-side `search`
- *                       filter; results are scoped to the top 10 hits
- *                       so the dropdown stays bounded regardless of
- *                       catalog size.
- *   - `quantityDelta` — signed integer; positive values increment,
- *                       negative values decrement. Zero is rejected
- *                       (the public adjust surface has no business
- *                       semantics for "no change", and the service
- *                       returns `Err('VALIDATION', { field:
- *                       'quantityDelta' })` for it anyway).
- *   - `reason`        — free-form text persisted to the audit log
- *                       (Req 13.3); 1–200 chars, trimmed.
- *
- * Role gating (Req 3.5, 8.2): only the `Admin` role reaches the form.
- * Cashiers — and unauthenticated renderers — see a permission-denied
- * message instead. Defence-in-depth: the IPC matrix already denies
- * `inventory:adjust` for cashiers (writes an `rbac.deny` audit row,
- * Req 8.4), but rendering the form for a role that cannot submit it
- * would be a confusing UX.
- *
- * Server-error mapping (`InventoryService.adjust` envelopes):
- *
- *   - `VALIDATION { field }`        → inline message next to the
- *                                    offending field (`productId`,
- *                                    `quantityDelta`, or `reason`).
- *   - `OUT_OF_STOCK { productId }`  → inline message under the delta
- *                                    input (the stock-availability
- *                                    constraint is the user's reason
- *                                    to revisit the delta value).
- *   - `FK_VIOLATION { reason }`     → inline under the product picker
- *                                    ("product not found").
- *   - `INTERNAL` / `UNAUTHENTICATED` are surfaced as toasts by the
- *     `useApi()` wrapper (`src/renderer/lib/api.ts`); the form itself
- *     does not re-render them.
- *   - Anything else falls through to the page-level banner so the
- *     code + message stay legible.
- *
- * Successful submit:
- *
- *   - Clears every form field (selected product, delta, reason).
- *   - Renders an aria-live success indicator with the returned
- *     `movementId` so an admin can quote it during reconciliation.
- *     Once a richer toast UX lands in task 13.4 the inline indicator
- *     can be retired without touching this component's submit flow.
- *   - Calls the optional `onAdjusted(movementId)` parent callback so
- *     a wrapper (e.g. the upcoming inventory dashboard in task 5.5.2)
- *     can refresh the movements list and the low-stock banner.
- *
- * Validates: Requirements 3.5, 8.2, 13.3.
+ * Manual stock adjustment page. Admin-only entry point for the
+ * `inventory:adjust` channel with a debounced product typeahead,
+ * signed-delta input, and audited reason. Validates: Requirements
+ * 3.5, 8.2, 13.3.
  */
 
 import {
@@ -62,35 +10,36 @@ import {
   useEffect,
   useId,
   useState,
+  type CSSProperties,
   type FormEvent,
   type ReactElement,
 } from 'react';
 
+import {
+  Alert,
+  Button,
+  Field,
+  Input,
+  PageHeader,
+  Textarea,
+} from '@renderer/components/ui';
+import { useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 import { useAuth } from '@renderer/lib/auth-context';
 
 import type { AdjustmentInput, ProductDTO } from '@shared/dto/index';
 import type { ErrorEnvelope } from '@shared/result';
 
-// ---------------------------------------------------------------------------
-// Public props
-// ---------------------------------------------------------------------------
-
 export interface AdjustPageProps {
   /**
    * Optional parent callback fired after a successful adjustment.
-   * Receives the returned `movementId` so the parent can correlate
-   * the new ledger row with whatever list / banner state it refreshes
-   * (e.g. low-stock banner, movements browser).
+   * Receives the returned `movementId` so the parent can correlate the
+   * new ledger row with whatever list / banner state it refreshes.
    */
   readonly onAdjusted?: (movementId: string) => void;
 }
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-/** Debounce window for the product typeahead (Req 16.1, design.md > "Server-side filter, search, sort"). */
+/** Debounce window for the product typeahead. */
 const SEARCH_DEBOUNCE_MS = 250;
 
 /** Bound on the typeahead result list so the dropdown never explodes. */
@@ -100,15 +49,18 @@ const SEARCH_PAGE_SIZE = 10;
 const REASON_MIN = 1;
 const REASON_MAX = 200;
 
-// ---------------------------------------------------------------------------
-// Top-level component (role gate)
-// ---------------------------------------------------------------------------
+/** Shared style for a full-width, left-aligned typeahead result button. */
+const typeaheadOptionStyle: CSSProperties = {
+  display: 'block',
+  width: '100%',
+  textAlign: 'left',
+  padding: 'var(--space-2) var(--space-3)',
+  background: 'transparent',
+  border: 'none',
+  borderBottom: '1px solid var(--color-border)',
+  cursor: 'pointer',
+};
 
-/**
- * Public entry point. Splits the role gate from the form body so the
- * form can use hooks without violating React's hooks-order invariant
- * across the gated branch.
- */
 export function AdjustPage(props: AdjustPageProps): ReactElement {
   const { session } = useAuth();
 
@@ -119,46 +71,26 @@ export function AdjustPage(props: AdjustPageProps): ReactElement {
   return <AdjustPageInner {...props} />;
 }
 
-// ---------------------------------------------------------------------------
-// Permission-denied fallback
-// ---------------------------------------------------------------------------
-
 function PermissionDenied(): ReactElement {
+  const t = useT();
   return (
-    <main
-      role="alert"
-      data-testid="adjust-permission-denied"
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '2rem',
-        maxWidth: '32rem',
-        margin: '4rem auto',
-        textAlign: 'center',
-        color: '#555',
-      }}
-    >
-      <h1 style={{ marginBottom: '0.5rem' }}>Permission denied</h1>
-      <p>
-        Manual stock adjustments are restricted to the Admin role. Please sign
-        in as an administrator to continue.
-      </p>
+    <main data-testid="adjust-permission-denied" className="page">
+      <Alert tone="danger" title={t('error.permissionDenied')}>
+        {t('error.forbidden')}
+      </Alert>
     </main>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Form body
-// ---------------------------------------------------------------------------
-
 interface SuccessNotice {
   readonly movementId: string;
-  /** Productive readback so the success indicator names what just happened. */
   readonly productName: string;
   readonly delta: number;
 }
 
 function AdjustPageInner({ onAdjusted }: AdjustPageProps): ReactElement {
   const api = useApi();
+  const t = useT();
   const idPrefix = useId();
 
   // ----- Form state -------------------------------------------------------
@@ -175,9 +107,8 @@ function AdjustPageInner({ onAdjusted }: AdjustPageProps): ReactElement {
   const [searchResults, setSearchResults] = useState<readonly ProductDTO[]>([]);
   const [isSearching, setIsSearching] = useState(false);
 
-  // Debounce the typeahead query. Mirrors the convention used by
-  // `usePaginatedList` so the renderer never floods the IPC bridge
-  // mid-keystroke.
+  // Debounce the typeahead query so the renderer never floods the IPC
+  // bridge mid-keystroke.
   useEffect(() => {
     if (query === debouncedQuery) return undefined;
     const handle = setTimeout(() => {
@@ -189,8 +120,7 @@ function AdjustPageInner({ onAdjusted }: AdjustPageProps): ReactElement {
   }, [query, debouncedQuery]);
 
   // Run the typeahead search when the debounced query changes. Skip
-  // entirely when a product is already selected (the input is hidden
-  // in that branch) or the query is empty.
+  // when a product is already selected or the query is empty.
   useEffect(() => {
     if (selectedProduct !== null) return undefined;
     const trimmed = debouncedQuery.trim();
@@ -266,14 +196,13 @@ function AdjustPageInner({ onAdjusted }: AdjustPageProps): ReactElement {
         try {
           const result = await api['inventory:adjust'](payload);
           if (result.ok) {
-            // Snapshot the success context BEFORE we clear the form
-            // so the success indicator has a name to render against.
+            // Snapshot the success context BEFORE clearing the form so
+            // the success indicator has a name to render against.
             setSuccess({
               movementId: result.value.movementId,
               productName: selectedProduct.name,
               delta: parsedDelta,
             });
-            // Clear every input so the next adjustment starts fresh.
             setSelectedProduct(null);
             setDelta('');
             setReason('');
@@ -292,40 +221,29 @@ function AdjustPageInner({ onAdjusted }: AdjustPageProps): ReactElement {
     [api, canSubmit, onAdjusted, parsedDelta, selectedProduct, trimmedReason],
   );
 
-  // ----- Per-field server-error reading ----------------------------------
-  // The service writes `{ field: 'productId' | 'quantityDelta' | 'reason' }`
-  // for VALIDATION envelopes; OUT_OF_STOCK targets the delta input
-  // implicitly (it's the stock-side constraint); FK_VIOLATION targets
-  // the product picker.
   const errorField = readErrorField(serverError);
+  const deltaInvalid =
+    errorField === 'quantityDelta' || serverError?.code === 'OUT_OF_STOCK';
+
+  const productError =
+    errorField === 'productId' ||
+    (serverError?.code === 'FK_VIOLATION' &&
+      (serverError.details as { reason?: string } | undefined)?.reason === 'not_found')
+      ? serverError?.code === 'FK_VIOLATION'
+        ? 'Product not found.'
+        : (serverError?.message ?? null)
+      : null;
 
   // ----- Render ----------------------------------------------------------
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '36rem',
-        margin: '0 auto',
-      }}
-    >
-      <h1 style={{ marginBottom: '0.5rem' }}>Adjust stock</h1>
-      <p style={{ marginBottom: '1.5rem', color: '#555' }}>
-        Record a manual stock adjustment. Positive deltas increase stock,
-        negative deltas decrease stock. The reason is written to the audit
-        log.
-      </p>
+    <main data-testid="adjust-page" className="page" style={{ maxWidth: '640px' }}>
+      <PageHeader
+        title={t('inventory.adjustTitle')}
+        subtitle={t('inventory.adjustSubtitle')}
+      />
 
       <form onSubmit={handleSubmit} noValidate>
-        {/* Product picker --------------------------------------------- */}
-        <div style={{ marginBottom: '1rem' }}>
-          <label
-            htmlFor={`${idPrefix}-product-search`}
-            style={{ display: 'block', marginBottom: '0.25rem' }}
-          >
-            Product <span aria-hidden="true">*</span>
-          </label>
-
+        <Field label={t('inventory.product')} htmlFor={`${idPrefix}-product-search`}>
           {selectedProduct === null ? (
             <ProductTypeahead
               inputId={`${idPrefix}-product-search`}
@@ -334,34 +252,15 @@ function AdjustPageInner({ onAdjusted }: AdjustPageProps): ReactElement {
               results={searchResults}
               isSearching={isSearching}
               onSelect={selectProduct}
-              error={
-                errorField === 'productId' ||
-                (serverError?.code === 'FK_VIOLATION' &&
-                  (serverError.details as { reason?: string } | undefined)?.reason ===
-                    'not_found')
-                  ? serverError?.code === 'FK_VIOLATION'
-                    ? 'Product not found.'
-                    : (serverError?.message ?? null)
-                  : null
-              }
+              error={productError}
             />
           ) : (
-            <SelectedProductCard
-              product={selectedProduct}
-              onClear={clearProduct}
-            />
+            <SelectedProductCard product={selectedProduct} onClear={clearProduct} />
           )}
-        </div>
+        </Field>
 
-        {/* Delta ------------------------------------------------------- */}
-        <div style={{ marginBottom: '1rem' }}>
-          <label
-            htmlFor={`${idPrefix}-delta`}
-            style={{ display: 'block', marginBottom: '0.25rem' }}
-          >
-            Quantity delta <span aria-hidden="true">*</span>
-          </label>
-          <input
+        <Field label={t('inventory.delta')} htmlFor={`${idPrefix}-delta`}>
+          <Input
             id={`${idPrefix}-delta`}
             data-testid="adjust-delta"
             type="text"
@@ -369,25 +268,13 @@ function AdjustPageInner({ onAdjusted }: AdjustPageProps): ReactElement {
             placeholder="e.g. -2 or 5"
             required
             value={delta}
+            invalid={deltaInvalid}
             onChange={(e) => {
               setDelta(e.target.value);
               setServerError(null);
             }}
-            aria-invalid={
-              errorField === 'quantityDelta' ||
-              serverError?.code === 'OUT_OF_STOCK' ||
-              undefined
-            }
-            aria-describedby={
-              errorField === 'quantityDelta' || serverError?.code === 'OUT_OF_STOCK'
-                ? `${idPrefix}-delta-error`
-                : undefined
-            }
-            style={{
-              width: '100%',
-              padding: '0.5rem',
-              boxSizing: 'border-box',
-            }}
+            aria-invalid={deltaInvalid || undefined}
+            aria-describedby={deltaInvalid ? `${idPrefix}-delta-error` : undefined}
           />
           {errorField === 'quantityDelta' ? (
             <FieldError id={`${idPrefix}-delta-error`} testId="adjust-delta-error">
@@ -402,17 +289,10 @@ function AdjustPageInner({ onAdjusted }: AdjustPageProps): ReactElement {
               Adjustment would put on-hand stock below zero.
             </FieldError>
           ) : null}
-        </div>
+        </Field>
 
-        {/* Reason ------------------------------------------------------ */}
-        <div style={{ marginBottom: '1rem' }}>
-          <label
-            htmlFor={`${idPrefix}-reason`}
-            style={{ display: 'block', marginBottom: '0.25rem' }}
-          >
-            Reason <span aria-hidden="true">*</span>
-          </label>
-          <textarea
+        <Field label={t('inventory.reason')} htmlFor={`${idPrefix}-reason`}>
+          <Textarea
             id={`${idPrefix}-reason`}
             data-testid="adjust-reason"
             required
@@ -427,40 +307,23 @@ function AdjustPageInner({ onAdjusted }: AdjustPageProps): ReactElement {
             aria-describedby={
               errorField === 'reason' ? `${idPrefix}-reason-error` : undefined
             }
-            style={{
-              width: '100%',
-              padding: '0.5rem',
-              boxSizing: 'border-box',
-              resize: 'vertical',
-            }}
           />
           {errorField === 'reason' ? (
             <FieldError id={`${idPrefix}-reason-error`} testId="adjust-reason-error">
               {serverError?.message ?? 'Reason is required.'}
             </FieldError>
           ) : null}
-        </div>
+        </Field>
 
         {/* Page-level banner for non-field envelopes */}
         {serverError !== null &&
         errorField === null &&
         serverError.code !== 'OUT_OF_STOCK' &&
         serverError.code !== 'FK_VIOLATION' ? (
-          <div
-            role="alert"
-            data-testid="adjust-banner"
-            style={{
-              marginTop: '0.5rem',
-              marginBottom: '1rem',
-              padding: '0.75rem',
-              border: '1px solid #c33',
-              color: '#c33',
-              background: '#fff5f5',
-              borderRadius: 4,
-            }}
-          >
-            <strong>{serverError.code}</strong>
-            <div>{serverError.message}</div>
+          <div data-testid="adjust-banner" style={{ marginBottom: 'var(--space-4)' }}>
+            <Alert tone="danger" title={serverError.code}>
+              {serverError.message}
+            </Alert>
           </div>
         ) : null}
 
@@ -470,36 +333,27 @@ function AdjustPageInner({ onAdjusted }: AdjustPageProps): ReactElement {
             role="status"
             aria-live="polite"
             data-testid="adjust-success"
-            style={{
-              marginTop: '0.5rem',
-              marginBottom: '1rem',
-              padding: '0.75rem',
-              border: '1px solid #2a8',
-              color: '#1a6',
-              background: '#f3fff7',
-              borderRadius: 4,
-            }}
+            className="alert alert--success"
+            style={{ marginBottom: 'var(--space-4)' }}
           >
-            <strong>Stock adjusted</strong>
-            <div>
+            <span className="alert__title">Stock adjusted</span>
+            <span>
               {success.delta > 0 ? '+' : ''}
               {success.delta} on {success.productName} (movement{' '}
               {success.movementId})
-            </div>
+            </span>
           </div>
         ) : null}
 
-        <button
+        <Button
           type="submit"
+          variant="primary"
           disabled={!canSubmit}
+          loading={submitting}
           data-testid="adjust-submit"
-          style={{
-            padding: '0.625rem 1.25rem',
-            cursor: canSubmit ? 'pointer' : 'not-allowed',
-          }}
         >
-          {submitting ? 'Saving…' : 'Apply adjustment'}
-        </button>
+          {submitting ? t('common.saving') : t('inventory.apply')}
+        </Button>
       </form>
     </main>
   );
@@ -533,26 +387,27 @@ function ProductTypeahead({
   const showResults = query.trim().length > 0;
   return (
     <div>
-      <input
+      <Input
         id={inputId}
         data-testid="adjust-product-search"
         type="search"
         autoComplete="off"
         placeholder="Search by name or SKU"
         value={query}
+        invalid={error !== null}
         onChange={(e) => {
           onQueryChange(e.target.value);
         }}
         aria-invalid={error !== null || undefined}
         aria-describedby={errorId}
-        style={{ width: '100%', padding: '0.5rem', boxSizing: 'border-box' }}
       />
       {error !== null ? (
         <div
           id={errorId}
           role="alert"
           data-testid="adjust-product-error"
-          style={{ marginTop: '0.25rem', color: '#c33', fontSize: '0.875rem' }}
+          className="field__error"
+          style={{ marginTop: 'var(--space-1)' }}
         >
           {error}
         </div>
@@ -562,12 +417,11 @@ function ProductTypeahead({
           role="listbox"
           aria-label="Product search results"
           data-testid="adjust-product-results"
+          className="card"
           style={{
             listStyle: 'none',
-            margin: '0.25rem 0 0',
+            margin: 'var(--space-1) 0 0',
             padding: 0,
-            border: '1px solid #ddd',
-            borderRadius: 4,
             maxHeight: '14rem',
             overflowY: 'auto',
           }}
@@ -575,7 +429,7 @@ function ProductTypeahead({
           {isSearching && results.length === 0 ? (
             <li
               data-testid="adjust-product-results-loading"
-              style={{ padding: '0.5rem 0.75rem', color: '#777' }}
+              style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
               Searching…
             </li>
@@ -583,7 +437,7 @@ function ProductTypeahead({
           {!isSearching && results.length === 0 ? (
             <li
               data-testid="adjust-product-results-empty"
-              style={{ padding: '0.5rem 0.75rem', color: '#777' }}
+              style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
               No matching products.
             </li>
@@ -596,19 +450,10 @@ function ProductTypeahead({
                 onClick={() => {
                   onSelect(p);
                 }}
-                style={{
-                  display: 'block',
-                  width: '100%',
-                  textAlign: 'left',
-                  padding: '0.5rem 0.75rem',
-                  background: 'transparent',
-                  border: 'none',
-                  borderBottom: '1px solid #eee',
-                  cursor: 'pointer',
-                }}
+                style={typeaheadOptionStyle}
               >
                 <strong>{p.name}</strong>
-                <span style={{ color: '#777', marginLeft: '0.5rem' }}>
+                <span style={{ color: 'var(--color-muted)', marginLeft: 'var(--space-2)' }}>
                   {p.sku} · on hand {p.onHand}
                 </span>
               </button>
@@ -636,31 +481,30 @@ function SelectedProductCard({
   return (
     <div
       data-testid="adjust-selected-product"
+      className="card"
       style={{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
-        border: '1px solid #cde',
-        background: '#f3f8ff',
-        borderRadius: 4,
+        gap: 'var(--space-2)',
+        padding: 'var(--space-2) var(--space-3)',
       }}
     >
       <div>
         <strong data-testid="adjust-selected-product-name">{product.name}</strong>
-        <div style={{ color: '#555', fontSize: '0.875rem' }}>
+        <div style={{ color: 'var(--color-muted)', fontSize: 'var(--text-sm)' }}>
           {product.sku} · on hand {product.onHand}
         </div>
       </div>
-      <button
+      <Button
         type="button"
+        variant="secondary"
+        size="sm"
         onClick={onClear}
         data-testid="adjust-selected-product-clear"
-        style={{ padding: '0.25rem 0.5rem' }}
       >
         Change
-      </button>
+      </Button>
     </div>
   );
 }
@@ -681,7 +525,8 @@ function FieldError({ id, testId, children }: FieldErrorProps): ReactElement {
       id={id}
       role="alert"
       data-testid={testId}
-      style={{ marginTop: '0.25rem', color: '#c33', fontSize: '0.875rem' }}
+      className="field__error"
+      style={{ marginTop: 'var(--space-1)' }}
     >
       {children}
     </div>
@@ -694,9 +539,8 @@ function FieldError({ id, testId, children }: FieldErrorProps): ReactElement {
 
 /**
  * Pull the offending field name out of an `ErrorEnvelope` for VALIDATION
- * envelopes. Returns one of the three known field names or `null`. Other
- * envelopes (OUT_OF_STOCK, FK_VIOLATION, INTERNAL, …) are not field-scoped
- * and are handled by the call site.
+ * envelopes. Other envelopes are not field-scoped and are handled by the
+ * call site.
  */
 function readErrorField(
   error: ErrorEnvelope | null,

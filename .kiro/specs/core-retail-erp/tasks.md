@@ -560,7 +560,7 @@ Stack:
   - **Validates: Requirements 6.2, 6.3, 7.3, 9.1, 9.2, 9.3, 9.4**
   - Seed random sales/purchases/customers/suppliers; assert each report's values equal independently computed SQL aggregates over the same data set
 
-- [ ] 10.11\* Property test — Property 11: report export round-trip
+- [x] 10.11\* Property test — Property 11: report export round-trip
   - **Property 11: Report export round-trip**
   - **Validates: Requirement 9.5**
   - For random row sets, assert CSV parses back to an equal row set; assert PDF contains every value from key columns as extractable text
@@ -657,12 +657,12 @@ Stack:
   - Implement `users:assignRole` (Admin only) that updates `User.roleId` and writes an `audit_logs` row of type `role.change` carrying previous role, new role, acting user, target user, timestamp — all inside one `$transaction`
   - _Requirements: 8.5, 13.2_
 
-- [ ] 12.3\* Property test — Property 9: RBAC matrix is enforced on every IPC channel
+- [x] 12.3\* Property test — Property 9: RBAC matrix is enforced on every IPC channel
   - **Property 9: RBAC matrix is enforced on every IPC channel**
   - **Validates: Requirements 1.5, 8.2, 8.3, 8.4**
   - For every channel `c` and role `r`, drive an invocation through the router; assert success iff `RBAC[c].includes(r)`; assert every denial appends an `audit_logs` row of type `rbac.deny`
 
-- [ ] 12.4\* Property test — Property 13: referential integrity
+- [x] 12.4\* Property test — Property 13: referential integrity
   - **Property 13: Referential integrity**
   - **Validates: Requirement 15.2**
   - For each FK pair from Req 15.2, attempt insert/update with a non-existent foreign id; assert the operation is rejected and no row is persisted

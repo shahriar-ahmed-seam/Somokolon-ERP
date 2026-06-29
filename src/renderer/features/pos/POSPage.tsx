@@ -1,58 +1,6 @@
-/**
- * POS single-screen layout (tasks 7.5 + 7.6, Phase 7).
- *
- * The cashier-facing surface for the `pos:scan`, `products:list` and
- * `pos:finalize` channels. The page lives in one screen — product
- * search on top, cart in the middle, totals + discount + customer
- * attach on the right, payment panel + finalize button at the bottom
- * — so a sale can be driven without ever leaving keyboard focus on
- * the search input (Req 4.1, 14.3).
- *
- * The primary input is a typeahead: the cashier types part of a
- * product name or SKU and picks from the dropdown (debounced
- * `products:list` with `pageSize: 8`). A barcode-scanner fallback
- * stays wired to the same input — when the typed value matches the
- * common alphanumeric barcode shape (`[A-Za-z0-9]{4,}`) AND no
- * dropdown match is highlighted, Enter (or the settle-delay timer
- * fired by a wedge scanner without a terminator) calls `pos:scan`.
- * That keeps a USB scanner working seamlessly when one is plugged
- * in without forcing operators to memorize barcodes when one is not.
- *
- * The cart is renderer-only state per design.md > "POS Flow" — nothing
- * about a sale exists in the database until `pos:finalize` is called.
- * That is what makes the 200 ms scan target achievable: scan is just a
- * `findUnique` on `Product.barcode`. Live totals are computed from the
- * cart through `@shared/pos-totals` (the same module the main process
- * re-runs inside the finalize transaction), so the renderer's numbers
- * agree to the bit with `validateTotalsIdentity` and Property 2 holds
- * trivially at the contract boundary.
- *
- * Server-error mapping (`POSService.finalizeSale` envelopes):
- *   - `VALIDATION { field, expected?, actual? }` → page-level banner
- *     carrying the field name + message + (when present) the
- *     expected/actual decimal strings.
- *   - `OUT_OF_STOCK { productId }`            → that product's cart
- *     line(s) flagged inline; finalize stays disabled while the flag
- *     is set. The cart is NOT cleared.
- *   - `FK_VIOLATION`                          → page-level banner with
- *     the "customer or product not found — please refresh and try
- *     again." copy.
- *   - Other envelopes (`INTERNAL`, `UNAUTHENTICATED`, …)            →
- *     page-level banner showing the envelope code + message. Toasts
- *     for `INTERNAL`/`UNAUTHENTICATED` are still surfaced by
- *     `useApi()`.
- *
- * Customer attach is wired against the existing `customers:list`
- * channel so a cashier can pick a registered customer. An inline
- * "+ New customer" form sits next to the search input — submitting
- * it calls `customers:upsert` and on success selects the new
- * customer as the attached one (the IPC matrix authorizes
- * `customers:upsert` for both Admin and Cashier per Req 7.2 so the
- * POS can capture a walk-in's contact details mid-checkout). Walk-in
- * sales send `customerId: null` on the wire (Req 7.4).
- *
- * Validates: Requirements 4.1, 4.4, 4.5, 4.6, 7.2, 7.4, 14.3, 13.5.
- */
+// POS single-screen layout: product search + cart (left), totals,
+// discount, customer attach (right), payment + finalize (bottom).
+// Renderer-only cart state; nothing persists until `pos:finalize`.
 
 import Decimal from 'decimal.js';
 import {
@@ -66,6 +14,8 @@ import {
   type ReactElement,
 } from 'react';
 
+import { Button, Card, EmptyState, Field, Input } from '@renderer/components/ui';
+import { formatMoney, useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 import {
   applyDiscount,
@@ -125,13 +75,6 @@ const BARCODE_SHAPE = /^[a-zA-Z0-9]+$/;
 /** Ordered tuple of accepted payment methods. Drives the payment buttons. */
 const PAYMENT_METHODS: readonly PaymentMethod[] = ['cash', 'card', 'mobile'] as const;
 
-/** Pretty label for a payment method — used on buttons + the payments list. */
-const PAYMENT_LABEL: Readonly<Record<PaymentMethod, string>> = {
-  cash: 'Cash',
-  card: 'Card',
-  mobile: 'Mobile',
-};
-
 /**
  * Keyboard-shortcut hints surfaced via `title` on each payment button.
  * Mirrors design.md > "Keyboard-first cashier flow": F4 cash, F5 card,
@@ -189,20 +132,6 @@ interface SuccessNotice {
  */
 function computeLineTotal(line: CartLine): string {
   return new Decimal(line.product.sellPrice).times(line.quantity).toString();
-}
-
-/**
- * Pretty-print a decimal string at a fixed precision so the totals
- * column reads cleanly even when the underlying value drops trailing
- * zeros (`'10.5'` → `'10.50'`). `Decimal.toFixed(2)` rounds half-up,
- * which is what cashiers expect for register totals.
- */
-function formatMoney(value: string): string {
-  try {
-    return new Decimal(value).toFixed(2);
-  } catch {
-    return '0.00';
-  }
 }
 
 /**
@@ -355,6 +284,7 @@ export interface POSPageProps {
 
 export function POSPage({ onFinalized }: POSPageProps = {}): ReactElement {
   const api = useApi();
+  const t = useT();
   const idPrefix = useId();
 
   // ----- Stable id factories ---------------------------------------------
@@ -1153,8 +1083,7 @@ export function POSPage({ onFinalized }: POSPageProps = {}): ReactElement {
     <main
       data-testid="pos-page"
       style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1rem',
+        padding: 'var(--space-4)',
         display: 'grid',
         gridTemplateColumns: 'minmax(0, 1fr) 22rem',
         gridTemplateRows: 'auto 1fr auto',
@@ -1163,42 +1092,38 @@ export function POSPage({ onFinalized }: POSPageProps = {}): ReactElement {
           "cart    totals"
           "payment totals"
         `,
-        columnGap: '1rem',
-        rowGap: '0.75rem',
+        columnGap: 'var(--space-4)',
+        rowGap: 'var(--space-3)',
         minHeight: '100vh',
         boxSizing: 'border-box',
       }}
     >
-      {/* ============================================================ */}
-      {/* Product search panel (top-left)                              */}
-      {/* ============================================================ */}
+      {/* Product search panel (top-left) */}
       <section style={{ gridArea: 'scanner', position: 'relative' }}>
         <label
           htmlFor={`${idPrefix}-product-search`}
-          style={{ display: 'block', marginBottom: '0.25rem', fontWeight: 600 }}
+          className="field__label"
+          style={{ display: 'block', marginBottom: 'var(--space-1)' }}
         >
-          Find product{' '}
-          <span style={{ color: '#777', fontWeight: 400 }}>(F1 to focus)</span>
+          {t('pos.findProduct')}{' '}
+          <span className="field__label-opt">(F1 to focus)</span>
         </label>
         <div
           id={`${idPrefix}-product-search-help`}
-          style={{
-            color: '#666',
-            fontSize: '0.8125rem',
-            marginBottom: '0.375rem',
-          }}
+          className="field__hint"
+          style={{ marginBottom: 'var(--space-2)' }}
         >
-          Type to search. Press Enter on a match to add — or scan a barcode if
-          you have a scanner.
+          {t('pos.searchHint')}
         </div>
         <div style={{ position: 'relative' }}>
           <input
             ref={productSearchInputRef}
             id={`${idPrefix}-product-search`}
             data-testid="pos-product-search"
+            className="input"
             type="search"
             autoComplete="off"
-            placeholder="Type a product name or SKU…"
+            placeholder={t('pos.searchPlaceholder')}
             title="Add product manually (F1)"
             aria-autocomplete="list"
             aria-controls={`${idPrefix}-product-search-results`}
@@ -1231,12 +1156,7 @@ export function POSPage({ onFinalized }: POSPageProps = {}): ReactElement {
               }
             }}
             onKeyDown={handleSearchKeyDown}
-            style={{
-              width: '100%',
-              padding: '0.625rem',
-              fontSize: '1rem',
-              boxSizing: 'border-box',
-            }}
+            style={{ fontSize: 'var(--text-md)' }}
           />
           {showResults && searchQuery.trim().length > 0 ? (
             <ProductSearchDropdown
@@ -1257,26 +1177,21 @@ export function POSPage({ onFinalized }: POSPageProps = {}): ReactElement {
             role="status"
             aria-live="polite"
             data-testid="pos-scan-message"
-            style={{
-              marginTop: '0.25rem',
-              color: '#a55',
-              fontSize: '0.875rem',
-            }}
+            className="alert alert--danger"
+            style={{ marginTop: 'var(--space-2)' }}
           >
             {scanMessage}
           </div>
         ) : null}
       </section>
 
-      {/* ============================================================ */}
-      {/* Cart table (middle-left)                                     */}
-      {/* ============================================================ */}
+
+      {/* Cart table (middle-left) */}
       <section
+        className="card"
         style={{
           gridArea: 'cart',
           minHeight: '20rem',
-          border: '1px solid #ddd',
-          borderRadius: 4,
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
@@ -1286,14 +1201,9 @@ export function POSPage({ onFinalized }: POSPageProps = {}): ReactElement {
         {cart.length === 0 ? (
           <div
             data-testid="pos-cart-empty"
-            style={{
-              padding: '2rem',
-              textAlign: 'center',
-              color: '#777',
-              flex: 1,
-            }}
+            style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
           >
-            Cart is empty. Search for a product to get started.
+            <EmptyState title={t('pos.cartEmpty')} />
           </div>
         ) : (
           <div role="rowgroup" style={{ flex: 1, overflowY: 'auto' }}>
@@ -1314,19 +1224,15 @@ export function POSPage({ onFinalized }: POSPageProps = {}): ReactElement {
         )}
       </section>
 
-      {/* ============================================================ */}
-      {/* Right panel — totals, discount, customer attach              */}
-      {/* ============================================================ */}
+
+      {/* Right panel — totals, discount, customer attach */}
       <aside
+        className="card card--pad"
         style={{
           gridArea: 'totals',
           display: 'flex',
           flexDirection: 'column',
-          gap: '1rem',
-          padding: '0.75rem',
-          background: '#f7f7f7',
-          border: '1px solid #ddd',
-          borderRadius: 4,
+          gap: 'var(--space-4)',
         }}
       >
         <TotalsPanel
@@ -1364,9 +1270,7 @@ export function POSPage({ onFinalized }: POSPageProps = {}): ReactElement {
         />
       </aside>
 
-      {/* ============================================================ */}
-      {/* Payment panel (bottom-left, full width up to right column)   */}
-      {/* ============================================================ */}
+      {/* Payment panel (bottom-left, full width up to right column) */}
       <section style={{ gridArea: 'payment' }}>
         <PaymentPanel
           payments={payments}
@@ -1385,28 +1289,21 @@ export function POSPage({ onFinalized }: POSPageProps = {}): ReactElement {
           <div
             role="alert"
             data-testid="pos-banner-error"
-            style={{
-              marginTop: '0.75rem',
-              padding: '0.75rem',
-              border: '1px solid #c33',
-              color: '#c33',
-              background: '#fff5f5',
-              borderRadius: 4,
-            }}
+            className="alert alert--danger"
+            style={{ marginTop: 'var(--space-3)' }}
           >
-            <strong data-testid="pos-banner-error-code">{serverError.code}</strong>
-            <div data-testid="pos-banner-error-message">
+            <strong className="alert__title" data-testid="pos-banner-error-code">
+              {serverError.code}
+            </strong>
+            <span data-testid="pos-banner-error-message">
               {isFkViolation
                 ? 'Customer or product not found — please refresh and try again.'
                 : isOutOfStock
                   ? 'One or more items are out of stock — please review the cart.'
                   : serverError.message}
-            </div>
+            </span>
             {validationDetails.field !== null ? (
-              <div
-                data-testid="pos-banner-error-field"
-                style={{ marginTop: '0.25rem', fontSize: '0.875rem' }}
-              >
+              <span data-testid="pos-banner-error-field">
                 Field: <code>{validationDetails.field}</code>
                 {validationDetails.expected !== null &&
                 validationDetails.actual !== null ? (
@@ -1421,7 +1318,7 @@ export function POSPage({ onFinalized }: POSPageProps = {}): ReactElement {
                     </code>
                   </>
                 ) : null}
-              </div>
+              </span>
             ) : null}
           </div>
         ) : null}
@@ -1432,22 +1329,16 @@ export function POSPage({ onFinalized }: POSPageProps = {}): ReactElement {
             role="status"
             aria-live="polite"
             data-testid="pos-banner-success"
-            style={{
-              marginTop: '0.75rem',
-              padding: '0.75rem',
-              border: '1px solid #2a8',
-              color: '#1a6',
-              background: '#f3fff7',
-              borderRadius: 4,
-            }}
+            className="alert alert--success"
+            style={{ marginTop: 'var(--space-3)' }}
           >
-            <strong>Sale recorded</strong>
-            <div>
-              Serial:{' '}
+            <strong className="alert__title">{t('pos.saleRecorded')}</strong>
+            <span>
+              {t('pos.serial')}:{' '}
               <span data-testid="pos-banner-success-serial">
                 {success.serialNo}
               </span>
-            </div>
+            </span>
           </div>
         ) : null}
       </section>
@@ -1479,43 +1370,42 @@ function ProductSearchDropdown({
   onPick,
   onHover,
 }: ProductSearchDropdownProps): ReactElement {
+  const t = useT();
   return (
     <ul
       id={`${idPrefix}-product-search-results`}
       role="listbox"
       aria-label="Product search results"
       data-testid="pos-product-search-results"
+      className="card"
       style={{
         listStyle: 'none',
-        margin: '0.25rem 0 0',
+        margin: 'var(--space-1) 0 0',
         padding: 0,
         position: 'absolute',
         top: '100%',
         left: 0,
         right: 0,
         zIndex: 10,
-        background: '#fff',
-        border: '1px solid #ddd',
-        borderRadius: 4,
         maxHeight: '20rem',
         overflowY: 'auto',
-        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)',
+        boxShadow: 'var(--shadow-lg)',
       }}
     >
       {isSearching && results.length === 0 ? (
         <li
           data-testid="pos-product-search-loading"
-          style={{ padding: '0.5rem 0.75rem', color: '#777' }}
+          style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
         >
-          Searching…
+          {t('pos.searching')}
         </li>
       ) : null}
       {!isSearching && results.length === 0 && query.length > 0 ? (
         <li
           data-testid="pos-product-search-empty"
-          style={{ padding: '0.5rem 0.75rem', color: '#777' }}
+          style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
         >
-          No products match
+          {t('pos.noMatch')}
         </li>
       ) : null}
       {results.map((p, index) => {
@@ -1540,12 +1430,12 @@ function ProductSearchDropdown({
             style={{
               display: 'grid',
               gridTemplateColumns: '1fr 8rem 6rem 5rem 4rem',
-              gap: '0.5rem',
+              gap: 'var(--space-2)',
               alignItems: 'center',
-              padding: '0.5rem 0.75rem',
-              borderBottom: '1px solid #eee',
+              padding: 'var(--space-2) var(--space-3)',
+              borderBottom: '1px solid var(--color-border)',
               cursor: 'pointer',
-              background: highlighted ? '#eef4ff' : 'transparent',
+              background: highlighted ? 'var(--color-primary-tint)' : 'transparent',
             }}
           >
             <div style={{ minWidth: 0 }}>
@@ -1562,8 +1452,8 @@ function ProductSearchDropdown({
             </div>
             <div
               style={{
-                color: '#666',
-                fontSize: '0.875rem',
+                color: 'var(--color-muted)',
+                fontSize: 'var(--text-sm)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -1584,29 +1474,26 @@ function ProductSearchDropdown({
               data-testid={`pos-product-search-result-${p.id}-on-hand`}
               style={{
                 textAlign: 'right',
-                color: p.onHand <= 0 ? '#c33' : '#555',
-                fontSize: '0.875rem',
+                color: p.onHand <= 0 ? 'var(--color-danger)' : 'var(--color-muted)',
+                fontSize: 'var(--text-sm)',
                 fontVariantNumeric: 'tabular-nums',
               }}
             >
               {p.onHand}
             </div>
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="sm"
               data-testid={`pos-product-search-result-${p.id}-add`}
               aria-label={`Add ${p.name}`}
               onMouseDown={(e) => {
                 e.preventDefault();
                 onPick(p);
               }}
-              style={{
-                padding: '0.25rem 0.5rem',
-                fontSize: '0.875rem',
-                cursor: 'pointer',
-              }}
             >
-              Add
-            </button>
+              {t('pos.add')}
+            </Button>
           </li>
         );
       })}
@@ -1619,6 +1506,7 @@ function ProductSearchDropdown({
 // ===========================================================================
 
 function CartTableHeader(): ReactElement {
+  const t = useT();
   return (
     <div
       role="row"
@@ -1626,18 +1514,19 @@ function CartTableHeader(): ReactElement {
       style={{
         display: 'grid',
         gridTemplateColumns: '1fr 6rem 7rem 5rem 7rem 3rem',
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
+        gap: 'var(--space-2)',
+        padding: 'var(--space-2) var(--space-3)',
         fontWeight: 600,
-        background: '#f7f7f7',
-        borderBottom: '1px solid #ddd',
+        color: 'var(--color-muted)',
+        background: 'var(--color-surface)',
+        borderBottom: '1px solid var(--color-border)',
       }}
     >
-      <span>Product</span>
-      <span style={{ textAlign: 'right' }}>Quantity</span>
-      <span style={{ textAlign: 'right' }}>Unit price</span>
-      <span style={{ textAlign: 'right' }}>Tax</span>
-      <span style={{ textAlign: 'right' }}>Line total</span>
+      <span>{t('pos.product')}</span>
+      <span style={{ textAlign: 'right' }}>{t('pos.qty')}</span>
+      <span style={{ textAlign: 'right' }}>{t('pos.unitPrice')}</span>
+      <span style={{ textAlign: 'right' }}>{t('pos.tax')}</span>
+      <span style={{ textAlign: 'right' }}>{t('pos.lineTotal')}</span>
       <span></span>
     </div>
   );
@@ -1656,6 +1545,7 @@ function CartRow({
   onQuantityChange,
   onRemove,
 }: CartRowProps): ReactElement {
+  const t = useT();
   const lineTotal = computeLineTotal(line);
   return (
     <div
@@ -1666,35 +1556,31 @@ function CartRow({
       style={{
         display: 'grid',
         gridTemplateColumns: '1fr 6rem 7rem 5rem 7rem 3rem',
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
+        gap: 'var(--space-2)',
+        padding: 'var(--space-2) var(--space-3)',
         minHeight: '56px',
         alignItems: 'center',
-        borderBottom: '1px solid #eee',
-        background: outOfStock ? '#fff5f5' : undefined,
+        borderBottom: '1px solid var(--color-border)',
+        background: outOfStock ? 'var(--color-danger-tint)' : undefined,
       }}
     >
       <div>
         <div style={{ fontWeight: 600 }}>{line.product.name}</div>
-        <div style={{ color: '#777', fontSize: '0.875rem' }}>
+        <div style={{ color: 'var(--color-muted)', fontSize: 'var(--text-sm)' }}>
           {line.product.sku}
         </div>
         {outOfStock ? (
           <div
             role="alert"
             data-testid={`pos-cart-row-${line.product.id}-out-of-stock`}
-            style={{
-              marginTop: '0.25rem',
-              color: '#c33',
-              fontSize: '0.875rem',
-              fontWeight: 600,
-            }}
+            className="field__error"
+            style={{ marginTop: 'var(--space-1)', fontWeight: 600 }}
           >
-            Out of stock
+            {t('pos.outOfStock')}
           </div>
         ) : null}
       </div>
-      <input
+      <Input
         data-testid={`pos-cart-row-${line.product.id}-quantity`}
         type="text"
         inputMode="numeric"
@@ -1702,21 +1588,13 @@ function CartRow({
         onChange={(e) => {
           onQuantityChange(e.target.value);
         }}
+        invalid={line.quantity < 1}
         aria-invalid={line.quantity < 1 ? true : undefined}
-        style={{
-          padding: '0.5rem',
-          textAlign: 'right',
-          boxSizing: 'border-box',
-          width: '100%',
-          borderColor: line.quantity < 1 ? '#c33' : undefined,
-        }}
+        style={{ textAlign: 'right' }}
       />
       <div
         data-testid={`pos-cart-row-${line.product.id}-unit-price`}
-        style={{
-          textAlign: 'right',
-          fontVariantNumeric: 'tabular-nums',
-        }}
+        style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
       >
         {formatMoney(line.product.sellPrice)}
       </div>
@@ -1725,7 +1603,7 @@ function CartRow({
         style={{
           textAlign: 'right',
           fontVariantNumeric: 'tabular-nums',
-          color: '#666',
+          color: 'var(--color-muted)',
         }}
       >
         {line.product.taxRate}
@@ -1740,15 +1618,16 @@ function CartRow({
       >
         {formatMoney(lineTotal)}
       </div>
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="sm"
         onClick={onRemove}
         data-testid={`pos-cart-row-${line.product.id}-remove`}
         aria-label={`Remove ${line.product.name}`}
-        style={{ padding: '0.25rem 0.5rem' }}
       >
         ×
-      </button>
+      </Button>
     </div>
   );
 }
@@ -1770,18 +1649,21 @@ function TotalsPanel({
   taxTotal,
   grandTotal,
 }: TotalsPanelProps): ReactElement {
+  const t = useT();
   return (
     <div data-testid="pos-totals">
-      <h2 style={{ margin: '0 0 0.5rem', fontSize: '1rem' }}>Totals</h2>
-      <TotalsRow label="Subtotal" testId="pos-totals-subtotal" value={subtotal} />
+      <h2 style={{ margin: '0 0 var(--space-2)', fontSize: 'var(--text-md)' }}>
+        {t('pos.totals')}
+      </h2>
+      <TotalsRow label={t('pos.subtotal')} testId="pos-totals-subtotal" value={subtotal} />
       <TotalsRow
-        label="Discount"
+        label={t('pos.discount')}
         testId="pos-totals-discount"
         value={discountAmount}
       />
-      <TotalsRow label="Tax" testId="pos-totals-tax" value={taxTotal} />
+      <TotalsRow label={t('pos.tax')} testId="pos-totals-tax" value={taxTotal} />
       <TotalsRow
-        label="Grand total"
+        label={t('pos.grandTotal')}
         testId="pos-totals-grand"
         value={grandTotal}
         bold
@@ -1803,10 +1685,10 @@ function TotalsRow({ label, testId, value, bold }: TotalsRowProps): ReactElement
       style={{
         display: 'flex',
         justifyContent: 'space-between',
-        gap: '0.5rem',
-        padding: '0.25rem 0',
+        gap: 'var(--space-2)',
+        padding: 'var(--space-1) 0',
         fontWeight: bold === true ? 700 : 400,
-        borderTop: bold === true ? '1px solid #ccc' : undefined,
+        borderTop: bold === true ? '1px solid var(--color-border-strong)' : undefined,
       }}
     >
       <span>{label}</span>
@@ -1836,13 +1718,21 @@ function DiscountControl({
   onPercentChange,
   idPrefix,
 }: DiscountControlProps): ReactElement {
+  const t = useT();
   return (
     <div data-testid="pos-discount-control">
-      <h2 style={{ margin: '0 0 0.5rem', fontSize: '1rem' }}>
-        Discount <span style={{ color: '#777', fontWeight: 400, fontSize: '0.875rem' }}>(F2)</span>
+      <h2 style={{ margin: '0 0 var(--space-2)', fontSize: 'var(--text-md)' }}>
+        {t('pos.discount')}{' '}
+        <span className="field__label-opt" style={{ fontSize: 'var(--text-sm)' }}>
+          (F2)
+        </span>
       </h2>
-      <div role="radiogroup" aria-label="Discount kind" style={{ marginBottom: '0.5rem' }}>
-        <label style={{ marginRight: '0.75rem' }}>
+      <div
+        role="radiogroup"
+        aria-label="Discount kind"
+        style={{ marginBottom: 'var(--space-2)' }}
+      >
+        <label style={{ marginRight: 'var(--space-3)' }}>
           <input
             data-testid="pos-discount-kind-fixed"
             type="radio"
@@ -1852,7 +1742,7 @@ function DiscountControl({
               onKindChange('fixed');
             }}
           />{' '}
-          Fixed
+          {t('pos.fixed')}
         </label>
         <label>
           <input
@@ -1864,11 +1754,11 @@ function DiscountControl({
               onKindChange('percent');
             }}
           />{' '}
-          Percent
+          {t('pos.percent')}
         </label>
       </div>
       {discount.kind === 'fixed' ? (
-        <input
+        <Input
           data-testid="pos-discount-amount"
           type="text"
           inputMode="decimal"
@@ -1877,14 +1767,9 @@ function DiscountControl({
           onChange={(e) => {
             onAmountChange(e.target.value);
           }}
-          style={{
-            width: '100%',
-            padding: '0.5rem',
-            boxSizing: 'border-box',
-          }}
         />
       ) : (
-        <input
+        <Input
           data-testid="pos-discount-percent"
           type="text"
           inputMode="decimal"
@@ -1894,11 +1779,6 @@ function DiscountControl({
             onPercentChange(e.target.value);
           }}
           placeholder="0.10 for 10%"
-          style={{
-            width: '100%',
-            padding: '0.5rem',
-            boxSizing: 'border-box',
-          }}
         />
       )}
     </div>
@@ -1955,6 +1835,7 @@ function CustomerAttach({
   onChangeNewPhone,
   onSubmitCreate,
 }: CustomerAttachProps): ReactElement {
+  const t = useT();
   const showResults =
     customer === null && !creating && query.trim().length > 0;
   // Pull the inline-create form's `field` detail off the envelope so
@@ -1965,73 +1846,63 @@ function CustomerAttach({
       : null;
   return (
     <div data-testid="pos-customer-attach">
-      <h2 style={{ margin: '0 0 0.5rem', fontSize: '1rem' }}>
-        Customer <span style={{ color: '#777', fontWeight: 400, fontSize: '0.875rem' }}>(F3)</span>
+      <h2 style={{ margin: '0 0 var(--space-2)', fontSize: 'var(--text-md)' }}>
+        {t('pos.customer')}{' '}
+        <span className="field__label-opt" style={{ fontSize: 'var(--text-sm)' }}>
+          (F3)
+        </span>
       </h2>
       {customer === null && !creating ? (
         <div>
-          <input
+          <Input
             id={`${idPrefix}-customer-search`}
             data-testid="pos-customer-search"
             type="search"
             autoComplete="off"
-            placeholder="Search by name (walk-in if blank)"
-            title="Attach customer (F3)"
+            placeholder={t('pos.searchCustomer')}
+            title={`${t('pos.attachCustomer')} (F3)`}
             value={query}
             onChange={(e) => {
               onQueryChange(e.target.value);
             }}
-            style={{
-              width: '100%',
-              padding: '0.5rem',
-              boxSizing: 'border-box',
-            }}
           />
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
+            block
             data-testid="pos-customer-new"
             onClick={onOpenCreate}
-            style={{
-              marginTop: '0.25rem',
-              padding: '0.375rem 0.5rem',
-              fontSize: '0.875rem',
-              background: 'transparent',
-              border: '1px dashed #999',
-              borderRadius: 4,
-              cursor: 'pointer',
-              width: '100%',
-            }}
+            style={{ marginTop: 'var(--space-1)' }}
           >
-            + New customer
-          </button>
+            + {t('pos.newCustomer')}
+          </Button>
           {showResults ? (
             <ul
               role="listbox"
               aria-label="Customer search results"
               data-testid="pos-customer-results"
+              className="card"
               style={{
                 listStyle: 'none',
-                margin: '0.25rem 0 0',
+                margin: 'var(--space-1) 0 0',
                 padding: 0,
-                border: '1px solid #ddd',
-                borderRadius: 4,
                 maxHeight: '12rem',
                 overflowY: 'auto',
-                background: '#fff',
               }}
             >
               {isSearching && results.length === 0 ? (
                 <li
                   data-testid="pos-customer-results-loading"
-                  style={{ padding: '0.375rem 0.5rem', color: '#777' }}
+                  style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
                 >
-                  Searching…
+                  {t('pos.searching')}
                 </li>
               ) : null}
               {!isSearching && results.length === 0 ? (
                 <li
                   data-testid="pos-customer-results-empty"
-                  style={{ padding: '0.375rem 0.5rem', color: '#777' }}
+                  style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
                 >
                   No matching customers.
                 </li>
@@ -2048,16 +1919,16 @@ function CustomerAttach({
                       display: 'block',
                       width: '100%',
                       textAlign: 'left',
-                      padding: '0.375rem 0.5rem',
+                      padding: 'var(--space-2) var(--space-3)',
                       background: 'transparent',
                       border: 'none',
-                      borderBottom: '1px solid #eee',
+                      borderBottom: '1px solid var(--color-border)',
                       cursor: 'pointer',
                     }}
                   >
                     <strong>{c.name}</strong>
                     {c.phone !== null ? (
-                      <span style={{ color: '#777', marginLeft: '0.5rem' }}>
+                      <span style={{ color: 'var(--color-muted)', marginLeft: 'var(--space-2)' }}>
                         {c.phone}
                       </span>
                     ) : null}
@@ -2077,67 +1948,53 @@ function CustomerAttach({
           style={{
             display: 'flex',
             flexDirection: 'column',
-            gap: '0.5rem',
-            padding: '0.5rem',
-            border: '1px solid #cde',
-            background: '#f3f8ff',
-            borderRadius: 4,
+            gap: 'var(--space-2)',
+            padding: 'var(--space-3)',
+            border: '1px solid var(--color-border-strong)',
+            background: 'var(--color-surface)',
+            borderRadius: 'var(--radius)',
           }}
         >
-          <label
-            htmlFor={`${idPrefix}-new-customer-name`}
-            style={{ fontSize: '0.875rem', fontWeight: 600 }}
-          >
-            Name
-          </label>
-          <input
-            id={`${idPrefix}-new-customer-name`}
-            data-testid="pos-customer-new-name"
-            type="text"
-            autoComplete="off"
-            value={newCustomerName}
-            onChange={(e) => {
-              onChangeNewName(e.target.value);
-            }}
-            aria-invalid={createErrorField === 'name' ? true : undefined}
-            style={{
-              padding: '0.5rem',
-              boxSizing: 'border-box',
-              borderColor: createErrorField === 'name' ? '#c33' : undefined,
-            }}
-          />
-          <label
+          <Field label={t('common.name')} htmlFor={`${idPrefix}-new-customer-name`}>
+            <Input
+              id={`${idPrefix}-new-customer-name`}
+              data-testid="pos-customer-new-name"
+              type="text"
+              autoComplete="off"
+              value={newCustomerName}
+              onChange={(e) => {
+                onChangeNewName(e.target.value);
+              }}
+              invalid={createErrorField === 'name'}
+              aria-invalid={createErrorField === 'name' ? true : undefined}
+            />
+          </Field>
+          <Field
+            label={t('common.phone')}
             htmlFor={`${idPrefix}-new-customer-phone`}
-            style={{ fontSize: '0.875rem', fontWeight: 600 }}
+            optional
+            optionalText={t('common.optional')}
           >
-            Phone (optional)
-          </label>
-          <input
-            id={`${idPrefix}-new-customer-phone`}
-            data-testid="pos-customer-new-phone"
-            type="tel"
-            autoComplete="off"
-            inputMode="tel"
-            value={newCustomerPhone}
-            onChange={(e) => {
-              onChangeNewPhone(e.target.value);
-            }}
-            aria-invalid={createErrorField === 'phone' ? true : undefined}
-            style={{
-              padding: '0.5rem',
-              boxSizing: 'border-box',
-              borderColor: createErrorField === 'phone' ? '#c33' : undefined,
-            }}
-          />
+            <Input
+              id={`${idPrefix}-new-customer-phone`}
+              data-testid="pos-customer-new-phone"
+              type="tel"
+              autoComplete="off"
+              inputMode="tel"
+              value={newCustomerPhone}
+              onChange={(e) => {
+                onChangeNewPhone(e.target.value);
+              }}
+              invalid={createErrorField === 'phone'}
+              aria-invalid={createErrorField === 'phone' ? true : undefined}
+            />
+          </Field>
           {createError !== null ? (
             <div
               role="alert"
               data-testid="pos-customer-new-error"
-              style={{
-                color: '#c33',
-                fontSize: '0.875rem',
-                fontWeight: 600,
-              }}
+              className="field__error"
+              style={{ fontWeight: 600 }}
             >
               {createError.code === 'VALIDATION' && createErrorField !== null
                 ? createError.message
@@ -2146,24 +2003,24 @@ function CustomerAttach({
                   : createError.message}
             </div>
           ) : null}
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button
+          <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+            <Button
               type="submit"
               data-testid="pos-customer-new-submit"
               disabled={createSubmitting}
-              style={{ padding: '0.375rem 0.5rem', flex: 1 }}
+              style={{ flex: 1 }}
             >
               {createSubmitting ? 'Creating…' : 'Create & attach'}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="secondary"
               data-testid="pos-customer-new-cancel"
               onClick={onCancelCreate}
               disabled={createSubmitting}
-              style={{ padding: '0.375rem 0.5rem' }}
             >
-              Cancel
-            </button>
+              {t('common.cancel')}
+            </Button>
           </div>
         </form>
       ) : customer !== null ? (
@@ -2173,29 +2030,30 @@ function CustomerAttach({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '0.5rem',
-            padding: '0.5rem 0.75rem',
-            border: '1px solid #cde',
-            background: '#f3f8ff',
-            borderRadius: 4,
+            gap: 'var(--space-2)',
+            padding: 'var(--space-2) var(--space-3)',
+            border: '1px solid var(--color-border-strong)',
+            background: 'var(--color-surface)',
+            borderRadius: 'var(--radius)',
           }}
         >
           <div>
             <strong data-testid="pos-customer-selected-name">{customer.name}</strong>
             {customer.phone !== null ? (
-              <div style={{ color: '#555', fontSize: '0.875rem' }}>
+              <div style={{ color: 'var(--color-muted)', fontSize: 'var(--text-sm)' }}>
                 {customer.phone}
               </div>
             ) : null}
           </div>
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={onClear}
             data-testid="pos-customer-clear"
-            style={{ padding: '0.25rem 0.5rem' }}
           >
-            Change
-          </button>
+            {t('pos.change')}
+          </Button>
         </div>
       ) : null}
     </div>
@@ -2229,44 +2087,38 @@ function PaymentPanel({
   onRemovePayment,
   onFinalize,
 }: PaymentPanelProps): ReactElement {
+  const t = useT();
+  const paymentLabel = (method: PaymentMethod): string =>
+    method === 'cash'
+      ? t('pos.payCash')
+      : method === 'card'
+        ? t('pos.payCard')
+        : t('pos.payMobile');
   return (
-    <div
-      data-testid="pos-payment-panel"
-      style={{
-        padding: '0.75rem',
-        background: '#fafafa',
-        border: '1px solid #ddd',
-        borderRadius: 4,
-      }}
-    >
+    <Card data-testid="pos-payment-panel">
       <div
         style={{
           display: 'flex',
-          gap: '0.75rem',
-          marginBottom: '0.75rem',
+          gap: 'var(--space-3)',
+          marginBottom: 'var(--space-3)',
           flexWrap: 'wrap',
         }}
       >
         {PAYMENT_METHODS.map((method) => (
-          <button
+          <Button
             key={method}
             type="button"
+            variant="secondary"
+            size="lg"
             data-testid={`pos-payment-add-${method}`}
             title={PAYMENT_SHORTCUT_HINT[method]}
             onClick={() => {
               onAddPayment(method);
             }}
-            style={{
-              minHeight: '80px',
-              minWidth: '8rem',
-              padding: '0.75rem 1.25rem',
-              fontSize: '1.125rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
+            style={{ minHeight: '80px', minWidth: '8rem' }}
           >
-            {PAYMENT_LABEL[method]}
-          </button>
+            {paymentLabel(method)}
+          </Button>
         ))}
       </div>
 
@@ -2277,7 +2129,7 @@ function PaymentPanel({
             listStyle: 'none',
             margin: 0,
             padding: 0,
-            marginBottom: '0.75rem',
+            marginBottom: 'var(--space-3)',
           }}
         >
           {payments.map((p) => (
@@ -2287,13 +2139,13 @@ function PaymentPanel({
               style={{
                 display: 'grid',
                 gridTemplateColumns: '6rem 1fr 3rem',
-                gap: '0.5rem',
+                gap: 'var(--space-2)',
                 alignItems: 'center',
-                padding: '0.25rem 0',
+                padding: 'var(--space-1) 0',
               }}
             >
-              <span style={{ fontWeight: 600 }}>{PAYMENT_LABEL[p.method]}</span>
-              <input
+              <span style={{ fontWeight: 600 }}>{paymentLabel(p.method)}</span>
+              <Input
                 data-testid={`pos-payment-row-${p.rowId}-amount`}
                 type="text"
                 inputMode="decimal"
@@ -2301,24 +2153,20 @@ function PaymentPanel({
                 onChange={(e) => {
                   onChangePaymentAmount(p.rowId, e.target.value);
                 }}
-                style={{
-                  padding: '0.5rem',
-                  textAlign: 'right',
-                  boxSizing: 'border-box',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
+                style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
               />
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 data-testid={`pos-payment-row-${p.rowId}-remove`}
                 aria-label="Remove payment"
                 onClick={() => {
                   onRemovePayment(p.rowId);
                 }}
-                style={{ padding: '0.25rem 0.5rem' }}
               >
                 ×
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
@@ -2329,17 +2177,17 @@ function PaymentPanel({
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          gap: '1rem',
-          marginTop: '0.5rem',
+          gap: 'var(--space-4)',
+          marginTop: 'var(--space-2)',
         }}
       >
         <div>
-          <div style={{ color: '#555' }}>Grand total</div>
+          <div style={{ color: 'var(--color-muted)' }}>{t('pos.grandTotal')}</div>
           <div
             data-testid="pos-payment-grand-total"
             style={{
               fontWeight: 700,
-              fontSize: '1.25rem',
+              fontSize: 'var(--text-xl)',
               fontVariantNumeric: 'tabular-nums',
             }}
           >
@@ -2347,41 +2195,34 @@ function PaymentPanel({
           </div>
         </div>
         <div>
-          <div style={{ color: '#555' }}>Remaining</div>
+          <div style={{ color: 'var(--color-muted)' }}>{t('pos.remaining')}</div>
           <div
             data-testid="pos-payment-remaining"
             style={{
               fontWeight: 700,
-              fontSize: '1.25rem',
+              fontSize: 'var(--text-xl)',
               fontVariantNumeric: 'tabular-nums',
-              color: decimalsEqual(remainingBalance, '0') ? '#1a6' : '#c33',
+              color: decimalsEqual(remainingBalance, '0')
+                ? 'var(--color-success)'
+                : 'var(--color-danger)',
             }}
           >
             {formatMoney(remainingBalance)}
           </div>
         </div>
-        <button
+        <Button
           type="button"
+          variant="primary"
+          size="lg"
           data-testid="pos-finalize"
-          title="Finalize sale (F9)"
+          title={`${t('pos.finalize')} (F9)`}
           disabled={!canFinalize}
           onClick={onFinalize}
-          style={{
-            minHeight: '80px',
-            minWidth: '12rem',
-            padding: '1rem 1.5rem',
-            fontSize: '1.25rem',
-            fontWeight: 700,
-            cursor: canFinalize ? 'pointer' : 'not-allowed',
-            background: canFinalize ? '#2a8' : '#ccc',
-            color: canFinalize ? '#fff' : '#666',
-            border: 'none',
-            borderRadius: 4,
-          }}
+          style={{ minHeight: '80px', minWidth: '12rem', fontSize: 'var(--text-xl)' }}
         >
-          {submitting ? 'Finalizing…' : 'Finalize sale'}
-        </button>
+          {submitting ? t('pos.finalizing') : t('pos.finalize')}
+        </Button>
       </div>
-    </div>
+    </Card>
   );
 }

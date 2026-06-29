@@ -1,19 +1,8 @@
 /**
- * Low-stock report page (task 10.8, Phase 10).
- *
- * Renders every product whose `Inventory.onHand <= Product.reorderLevel`
- * (Req 9.3, 3.6) via the `reports:lowStock` channel. Available to both
- * Admin and Cashier — the persistent `<LowStockBanner>` clicks through
- * here and the banner is visible to both roles.
- *
- * The result set is finite (bounded by the count of products below
- * the reorder threshold — typically a small fraction of the catalog),
- * so the channel returns the full row set in one envelope without
- * pagination. The preview is rendered through a row-virtualized list
- * so very large catalogs (10k+ products with lots below threshold)
- * still keep the mounted DOM count bounded (Req 16.5).
- *
- * Validates: Requirements 9.3, 9.5, 3.6, 16.5.
+ * Low-stock report page. Lists every product whose on-hand quantity is
+ * at or below its reorder level via the `reports:lowStock` channel.
+ * Available to both Admin and Cashier. The preview is row-virtualized
+ * so very large catalogs keep the mounted DOM count bounded.
  */
 
 import {
@@ -26,52 +15,43 @@ import {
 } from 'react';
 import { List, type RowComponentProps } from 'react-window';
 
+import { Alert, Button, PageHeader } from '@renderer/components/ui';
+import { formatNumber, useT } from '@renderer/i18n';
 import { useApi } from '@renderer/lib/api';
 import { useAuth } from '@renderer/lib/auth-context';
 
 import {
   ExportButtonRow,
-  ReportHeader,
-  ReportMessage,
+  ReportLoadError,
+  ReportLoading,
   useReportExport,
 } from './shared';
 
 import type { LowStockRow } from '@shared/dto/index';
 import type { ErrorEnvelope } from '@shared/result';
 
-// ---------------------------------------------------------------------------
-// Layout constants
-// ---------------------------------------------------------------------------
-
 const ROW_HEIGHT = 44;
 const TABLE_HEIGHT = 480;
 const ROW_GRID_COLUMNS = '12rem 1fr 8rem 8rem';
 
-// ---------------------------------------------------------------------------
-// Top-level component (role gate)
-// ---------------------------------------------------------------------------
-
 export function LowStockReportPage(): ReactElement {
   const { session } = useAuth();
+  const t = useT();
   if (session === null) {
     return (
-      <ReportMessage
-        testId="low-stock-permission-denied"
-        title="Permission denied"
-        body="You must be signed in to view the low-stock report."
-        role="alert"
-      />
+      <main data-testid="low-stock-permission-denied" className="page">
+        <Alert tone="danger" title={t('error.permissionDenied')}>
+          {t('error.forbidden')}
+        </Alert>
+      </main>
     );
   }
   return <LowStockReportPageInner />;
 }
 
-// ---------------------------------------------------------------------------
-// Page body
-// ---------------------------------------------------------------------------
-
 function LowStockReportPageInner(): ReactElement {
   const api = useApi();
+  const t = useT();
 
   const [rows, setRows] = useState<readonly LowStockRow[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -116,40 +96,33 @@ function LowStockReportPageInner(): ReactElement {
   const rowProps = useMemo<RowContext>(() => ({ rows }), [rows]);
 
   return (
-    <main
-      style={{
-        fontFamily: 'system-ui, sans-serif',
-        padding: '1.5rem',
-        maxWidth: '64rem',
-        margin: '0 auto',
-      }}
-    >
-      <ReportHeader
-        title="Low-stock report"
-        description="Every product whose on-hand quantity is at or below its reorder level. Use the export buttons to save the list as CSV or PDF."
+    <main data-testid="low-stock-page" className="page">
+      <PageHeader
+        title={t('reports.lowStock')}
+        subtitle="Every product whose on-hand quantity is at or below its reorder level. Use the export buttons to save the list as CSV or PDF."
       />
 
       <section
         aria-label="Refresh"
         style={{
           display: 'flex',
-          gap: '0.5rem',
-          marginBottom: '1rem',
+          gap: 'var(--space-3)',
+          marginBottom: 'var(--space-4)',
           alignItems: 'center',
         }}
       >
-        <button
+        <Button
           type="button"
+          variant="secondary"
           data-testid="low-stock-refresh"
           onClick={fetchReport}
-          disabled={isLoading}
-          style={{ padding: '0.5rem 1rem' }}
+          loading={isLoading}
         >
-          {isLoading ? 'Refreshing…' : 'Refresh'}
-        </button>
+          {t('common.refresh')}
+        </Button>
         <span
           data-testid="low-stock-summary"
-          style={{ color: '#555' }}
+          style={{ color: 'var(--color-muted)' }}
           aria-live="polite"
         >
           {rows.length === 0 && !isLoading && loadError === null
@@ -159,20 +132,11 @@ function LowStockReportPageInner(): ReactElement {
       </section>
 
       {loadError !== null ? (
-        <ReportMessage
-          testId="low-stock-load-error"
-          title={`Failed to load report (${loadError.code})`}
-          body={loadError.message}
-          tone="error"
-        />
+        <ReportLoadError testId="low-stock-load-error" error={loadError} />
       ) : null}
 
       {isLoading && rows.length === 0 ? (
-        <ReportMessage
-          testId="low-stock-loading"
-          title="Loading…"
-          body="Fetching low-stock summary."
-        />
+        <ReportLoading testId="low-stock-loading" />
       ) : null}
 
       {rows.length > 0 ? (
@@ -199,11 +163,8 @@ function LowStockReportPageInner(): ReactElement {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Header + virtualized row
-// ---------------------------------------------------------------------------
-
 function LowStockTableHeader(): ReactElement {
+  const t = useT();
   return (
     <div
       role="row"
@@ -211,17 +172,19 @@ function LowStockTableHeader(): ReactElement {
       style={{
         display: 'grid',
         gridTemplateColumns: ROW_GRID_COLUMNS,
-        gap: '0.5rem',
-        padding: '0.5rem 0.75rem',
+        gap: 'var(--space-2)',
+        padding: 'var(--space-3) var(--space-4)',
         fontWeight: 600,
-        background: '#f7f7f7',
-        borderBottom: '1px solid #ddd',
+        fontSize: 'var(--text-sm)',
+        color: 'var(--color-muted)',
+        background: 'var(--color-surface)',
+        borderBottom: '1px solid var(--color-border)',
       }}
     >
-      <span>SKU</span>
-      <span>Name</span>
+      <span>{t('products.sku')}</span>
+      <span>{t('common.name')}</span>
       <span style={{ textAlign: 'right' }}>On hand</span>
-      <span style={{ textAlign: 'right' }}>Reorder level</span>
+      <span style={{ textAlign: 'right' }}>{t('products.reorderLevel')}</span>
     </div>
   );
 }
@@ -244,33 +207,24 @@ function LowStockRowItem(props: RowComponentProps<RowContext>): ReactElement | n
         style={{
           display: 'grid',
           gridTemplateColumns: ROW_GRID_COLUMNS,
-          gap: '0.5rem',
-          padding: '0.5rem 0.75rem',
-          borderBottom: '1px solid #eee',
+          gap: 'var(--space-2)',
+          padding: 'var(--space-3) var(--space-4)',
+          borderBottom: '1px solid var(--color-border)',
           alignItems: 'center',
           height: '100%',
           boxSizing: 'border-box',
+          fontSize: 'var(--text-sm)',
         }}
       >
-        <span style={{ color: '#555' }}>{row.sku}</span>
+        <span style={{ color: 'var(--color-muted)' }}>{row.sku}</span>
         <span>{row.name}</span>
         <span
-          style={{
-            textAlign: 'right',
-            fontVariantNumeric: 'tabular-nums',
-            color: row.onHand === 0 ? '#c33' : '#1a6',
-          }}
+          className="table__num"
+          style={{ color: row.onHand === 0 ? 'var(--color-danger)' : 'var(--color-success)' }}
         >
-          {row.onHand}
+          {formatNumber(row.onHand)}
         </span>
-        <span
-          style={{
-            textAlign: 'right',
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {row.reorderLevel}
-        </span>
+        <span className="table__num">{formatNumber(row.reorderLevel)}</span>
       </div>
     </div>
   );
