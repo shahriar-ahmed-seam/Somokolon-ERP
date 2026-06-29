@@ -441,7 +441,7 @@ function createMigrationProgressWindow(): BrowserWindow {
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    title: 'Core Retail ERP — Updating database',
+    title: 'Somokolon — Updating database',
     // Frameless to match the main window. The migration page renders
     // its own minimal close-only chrome inline.
     frame: false,
@@ -567,7 +567,7 @@ async function runFirstRunBootstrap(): Promise<boolean> {
     // No window to surface this in yet — fail hard.
     await dialog.showMessageBox({
       type: 'error',
-      title: 'Core Retail ERP — Failed to start',
+      title: 'Somokolon — Failed to start',
       message: 'Could not prepare the database file.',
       detail: err instanceof Error ? err.message : String(err),
       buttons: ['Quit'],

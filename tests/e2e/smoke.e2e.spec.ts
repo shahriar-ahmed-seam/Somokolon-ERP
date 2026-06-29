@@ -29,7 +29,7 @@ test('packaged Electron app launches and shows the main window', async () => {
 
   try {
     const window = await app.firstWindow();
-    await expect(window).toHaveTitle('Core Retail ERP');
+    await expect(window).toHaveTitle('Somokolon');
   } finally {
     await app.close();
   }

@@ -50,8 +50,8 @@
 #   - tasks.md task 15.4.1 (Property 18 — bundled-binary self-containment)
 # yaml-language-server: $schema=https://json.schemastore.org/electron-builder
 
-appId: com.coreretailerp.desktop
-productName: Core Retail ERP
+appId: com.somokolon.erp
+productName: Somokolon
 copyright: "Copyright © ${author}"
 
 # Output directory for produced installer artifacts. Listed in

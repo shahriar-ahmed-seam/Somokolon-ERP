@@ -1,8 +1,8 @@
 {
-  "name": "core-retail-erp",
+  "name": "somokolon-erp",
   "version": "0.1.0",
   "private": true,
-  "description": "Single-tenant Electron + React + TypeScript + SQLite + Prisma desktop ERP for retail.",
+  "description": "Somokolon (সমকলন) — a bilingual (Bangla + English) offline-first desktop retail ERP for Bangladeshi shops. Point of sale, inventory ledger, purchasing, customers, reports, and local backups in one self-contained installer.",
   "main": "dist/main/index.js",
   "engines": {
     "node": ">=20.0.0"

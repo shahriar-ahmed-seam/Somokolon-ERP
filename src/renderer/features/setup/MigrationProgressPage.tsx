@@ -158,7 +158,7 @@ export function MigrationProgressPage({
           letterSpacing: '0.02em',
         }}
       >
-        Core Retail ERP
+        Somokolon
       </h1>
 
       {!isError ? (

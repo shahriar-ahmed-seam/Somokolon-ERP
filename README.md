@@ -1,272 +1,204 @@
-# Core Retail ERP
+<div align="center">
 
-A single-tenant desktop ERP for retail shops. Point-of-sale, inventory ledger, purchase management, customers and suppliers, daily reports, and local backups, all packaged as a single self-contained installer per operating system.
+# সমকলন · Somokolon
 
-Built on Electron + React + TypeScript with SQLite (via Prisma) for storage. The application runs entirely on the local machine. No cloud, no server, no internet required.
+**A bilingual (বাংলা + English), offline-first desktop ERP for retail shops.**
 
-## What this is
+Point of sale, inventory ledger, purchasing, customers & suppliers, daily reports, and local backups — packaged as a single self-contained installer per operating system.
 
-Core Retail ERP is intended for a single shop running on a single computer (the cashier's workstation). Everything the app needs ships inside the installer:
+[![Electron](https://img.shields.io/badge/Electron-2C2E3B?logo=electron&logoColor=9FEAF9)](https://www.electronjs.org/)
+[![React](https://img.shields.io/badge/React_19-20232A?logo=react&logoColor=61DAFB)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript_5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![Prisma](https://img.shields.io/badge/Prisma_6-2D3748?logo=prisma&logoColor=white)](https://www.prisma.io/)
+[![Offline first](https://img.shields.io/badge/Offline-first-0B6E4F)](#offline-first)
 
-- The Electron runtime (Chromium + Node)
-- The compiled application code
-- The Prisma client and migration files
-- The SQLite engine (`better-sqlite3` native binary, rebuilt per OS)
-- A pre-migrated, seeded `shop.db.template`
+</div>
 
-You install it, you launch it, you create the first Admin account on the first-run screen, and you start ringing up sales. There is no separate database server to set up.
+---
+
+## Overview
+
+**Somokolon (সমকলন)** is a desktop ERP built for a single Bangladeshi retail shop running on a single computer — the cashier's workstation. The entire interface is bilingual: switch between **বাংলা** and **English** at any time from the top bar, and every screen, label, and button follows along. Money is shown in Bangladeshi Taka (৳).
+
+Everything the app needs ships inside the installer. You install it, launch it, create the first Admin account on the first-run screen, and start ringing up sales. There is no database server to configure, no internet connection required, and no cloud account.
+
+## Features
+
+- **Point of sale** — typeahead product search (no barcode scanner required, with scanner support as a fallback), split payments (cash / card / mobile), per-line discounts, customer attach, and keyboard-first checkout (F1–F9 shortcuts).
+- **Inventory ledger** — `inventory_movements` is the source of truth; on-hand quantity is always the sum of its deltas. Manual stock adjustments are audited.
+- **Purchasing** — record stock received from suppliers; each purchase commits atomically with its line items, inventory movements, and journal entry.
+- **Customers & suppliers** — searchable, paginated directories with purchase history.
+- **Reports** — daily and monthly sales, low-stock, and top-selling, each exportable to CSV and PDF.
+- **Backups & recovery** — automatic daily snapshots via SQLite `VACUUM INTO`, manual backup-on-demand, and a guided restore + journal-replay flow.
+- **Roles** — Admin and Cashier, enforced by a server-side RBAC matrix on every IPC channel.
+- **Receipts** — ESC/POS thermal printing with HTML and PDF fallbacks, so a jammed printer never costs you a sale.
+
+## Bilingual interface
+
+Somokolon ships with full **Bangla** and **English** translations. The language toggle lives in the top bar (and on the login/setup screens) and your choice is remembered between sessions. The default language is Bangla. Bangla text renders with system-bundled fonts (Nirmala UI on Windows, Noto/Hind Siliguri elsewhere), so the app stays fully offline — no web fonts, no CDN.
+
+## Offline-first
+
+Every module operates fully offline. There are no outbound network calls for license checks, telemetry, updates, or feature gates. The target machine does **not** need any of the following:
+
+- No Node.js installation — the Electron runtime is bundled.
+- No Prisma CLI, SQLite CLI, or ODBC drivers — the engine and client ship inside the app.
+- No system services or background daemons.
+- No internet connection.
+
+A supported desktop OS with enough disk space for the installer and the database is all it takes.
 
 ## Quickstart
 
-1. Download the installer for your operating system from the release artifacts (`release/` directory of a packaged build).
-2. Run the installer. Follow the per-OS steps in the next section if your OS shows an "unverified publisher" warning.
-3. Launch the application.
-4. The first launch shows a brief migration progress screen, then routes to the **Initial Admin Setup** screen.
-5. Enter a username, password, and confirm the password to create your first Admin account.
-6. Log in with the Admin account you just created. You are now on the home screen, with POS reachable in one click.
-
-That is the entire setup. The database, the SQLite engine, and the Prisma migrations are all handled automatically behind the scenes.
+1. Download the installer for your OS from the [Releases](https://github.com/shahriar-ahmed-seam/Somokolon-ERP/releases) page.
+2. Run the installer (see the per-OS notes below if your OS shows an "unverified publisher" warning).
+3. Launch the app. The first launch shows a brief migration screen, then the **Initial Admin Setup** screen.
+4. Create your first Admin account (username + password), then log in.
+5. You're on the home screen, with POS one click away.
 
 ## Per-OS install instructions
 
-V1 builds are unsigned. Code signing is deferred, so each OS will show a one-time warning that you have to override. Once you have approved the app the first time, subsequent launches do not prompt.
+V1 builds are unsigned, so each OS shows a one-time warning you have to approve. After the first approval, subsequent launches do not prompt.
 
 ### Windows (`.exe`, NSIS)
 
-1. Download `Core Retail ERP-<version>-win-x64.exe`.
+1. Download `Somokolon-<version>-win-x64.exe`.
 2. Double-click the installer.
-3. **SmartScreen warning:** Windows may show "Windows protected your PC" with an "unrecognized app" message because the build is unsigned. Click **More info**, then click **Run anyway**.
-4. The NSIS wizard opens. Choose an install directory (the default under `Program Files` is fine), then click **Install**.
-5. When the wizard finishes, launch the app from the Start menu or the desktop shortcut.
+3. **SmartScreen:** Windows may show "Windows protected your PC". Click **More info → Run anyway**.
+4. Pick an install directory in the wizard and click **Install**.
+5. Launch from the Start menu or desktop shortcut.
 
 ### macOS (`.dmg`)
 
-1. Download `Core Retail ERP-<version>-mac-x64.dmg` (Intel) or `Core Retail ERP-<version>-mac-arm64.dmg` (Apple Silicon).
+1. Download `Somokolon-<version>-mac-x64.dmg` (Intel) or `Somokolon-<version>-mac-arm64.dmg` (Apple Silicon).
 2. Double-click the `.dmg` to mount it.
-3. Drag **Core Retail ERP** into the **Applications** folder.
-4. **Gatekeeper warning:** macOS will block the first launch with a message that the app cannot be opened because it is from an unidentified developer. To override:
-   - Open **System Settings** → **Privacy & Security**.
-   - Scroll to the **Security** section. You will see "Core Retail ERP was blocked from use because it is not from an identified developer."
-   - Click **Open Anyway**.
-   - Confirm with your administrator password.
-5. Subsequent launches open without prompting.
+3. Drag **Somokolon** into **Applications**.
+4. **Gatekeeper:** open **System Settings → Privacy & Security**, find "Somokolon was blocked…", and click **Open Anyway**, then confirm with your password.
 
 ### Linux (`.AppImage`)
 
-1. Download `Core Retail ERP-<version>-linux-x64.AppImage`.
-2. Make it executable:
-   ```bash
-   chmod +x "Core Retail ERP-<version>-linux-x64.AppImage"
-   ```
-3. Run it:
-   ```bash
-   ./"Core Retail ERP-<version>-linux-x64.AppImage"
-   ```
-
-AppImage runs without elevated privileges and without a package manager. If your desktop environment supports it, you can integrate the AppImage into the application menu via tools like `appimaged` or by right-clicking and choosing "Run".
+1. Download `Somokolon-<version>-linux-x64.AppImage`.
+2. Make it executable: `chmod +x "Somokolon-<version>-linux-x64.AppImage"`
+3. Run it: `./"Somokolon-<version>-linux-x64.AppImage"`
 
 ## First-run flow
 
-On the very first launch:
+1. The app creates `<userData>/shop.db` from the seeded template inside the installer — no database location, port, or credentials are requested.
+2. A migration screen runs `prisma migrate deploy` (fast on a fresh install; the screen exists so future upgrades can report progress). Feature modules stay gated until migrations finish.
+3. Because no users exist yet, the app routes to **Initial Admin Setup**. Create the first Admin here.
+4. After creating the Admin, log in with those credentials.
 
-1. The app creates `<userData>/shop.db` by copying the seeded template that ships inside the installer. You are not asked for a database location, port, or credentials.
-2. A migration progress screen runs `prisma migrate deploy`. This is fast on a fresh install because the template already has the schema applied; the screen exists so future upgrades that add migrations have a place to report progress. Feature modules are gated behind this screen until migrations finish.
-3. Because no users exist yet, the app routes to the **Initial Admin Setup** screen. You create the first Admin account here.
-4. After creating the Admin, you are sent to the login screen. Log in with the credentials you just set.
-
-On every subsequent launch the app skips the template copy, runs `prisma migrate deploy` (idempotent — already-applied migrations are no-ops), runs `PRAGMA integrity_check` against the database, and routes straight to login.
+Every later launch skips the template copy, runs the idempotent `prisma migrate deploy`, runs `PRAGMA integrity_check`, and routes straight to login.
 
 ## Where data lives
 
-All persistent data lives under the OS-standard per-user data directory (`app.getPath('userData')`). Nothing is written to `Program Files`, `/Applications`, or system directories.
+All persistent data lives under the OS-standard per-user data directory (`app.getPath('userData')`). Nothing is written to system directories.
 
-| OS      | `<userData>` resolves to                                |
-| ------- | ------------------------------------------------------- |
-| Windows | `%APPDATA%\Core Retail ERP\`                            |
-| macOS   | `~/Library/Application Support/Core Retail ERP/`        |
-| Linux   | `~/.config/Core Retail ERP/`                            |
+| OS      | `<userData>` resolves to                          |
+| ------- | ------------------------------------------------- |
+| Windows | `%APPDATA%\Somokolon\`                            |
+| macOS   | `~/Library/Application Support/Somokolon/`        |
+| Linux   | `~/.config/Somokolon/`                            |
 
 Inside `<userData>`:
 
-- `<userData>/shop.db` — the SQLite database. Open in WAL mode, so you may also see `shop.db-wal` and `shop.db-shm` alongside it. Do not delete those; they are part of the same database.
-- `<userData>/backups/` — daily and manual snapshots, named `shop-YYYY-MM-DD.db`. Retention is 14 most-recent files by default.
-- `<userData>/receipts/` — PDF receipts written by the print chain when both ESC/POS and HTML printing fail. Named `INV-XXXXXX.pdf` to match the sale serial.
-- `<userData>/logs/` — application logs from the main process.
+- `shop.db` — the SQLite database (WAL mode, so `shop.db-wal` / `shop.db-shm` may sit alongside it; don't delete those).
+- `backups/` — daily and manual snapshots named `shop-YYYY-MM-DD.db` (14 most recent kept by default).
+- `receipts/` — PDF receipts written when ESC/POS and HTML printing both fail, named `INV-XXXXXX.pdf`.
+- `logs/` — main-process logs.
 
-If you ever uninstall the app, `<userData>` is preserved by default. Reinstalling on top of an existing `<userData>` keeps your data intact.
+Uninstalling preserves `<userData>` by default; reinstalling on top of it keeps your data intact.
 
-## Backups
+## Backups & restore
 
-Backups use SQLite's `VACUUM INTO` command, which produces a fully consistent copy of the database while writers are still open. Snapshots live in `<userData>/backups/` as `shop-YYYY-MM-DD.db`.
+Backups use SQLite `VACUUM INTO`, producing a fully consistent copy while writers stay open.
 
-### Automatic backups
+- **Automatic** — a snapshot on first launch each day, plus a configurable daily snapshot; retention keeps the 14 most recent (`Setting backup.retentionDays`).
+- **Manual** — **Backups → Backup now** writes a fresh snapshot.
+- **Restore** — **Backups → Restore**, pick a snapshot, confirm. The app copies it over `shop.db`, reopens the database, replays journal entries newer than the snapshot, and reloads. The previous database is kept as a safety copy before the swap.
 
-- A snapshot is taken on every launch if no snapshot exists for today.
-- A daily snapshot is taken at the configured time while the app is running.
-- After every snapshot the retention policy keeps the 14 most recent files and deletes older ones. The retention count is configurable (see `Setting` `backup.retentionDays`).
-
-### Manual backup
-
-- Open **Settings → Backup**.
-- Click **Backup now**. A new `shop-YYYY-MM-DD.db` snapshot is written to `<userData>/backups/`.
-
-### Restore from a backup
-
-- Open **Settings → Backup**.
-- Click **Restore from snapshot**.
-- Pick a `.db` file from `<userData>/backups/` (or any path).
-- Confirm. The app copies the snapshot over `shop.db`, reopens the database, replays any journal entries newer than the snapshot, then reloads the UI. The current database is preserved as a safety copy before the swap.
-
-You can also keep your own off-machine copies by simply copying the snapshot files out of `<userData>/backups/` to external storage. They are standalone SQLite databases.
+Snapshots are standalone SQLite files — copy them to external storage for off-machine backups.
 
 ## Printer configuration
 
-The app prints receipts through a three-stage chain:
+Receipts print through a three-stage chain: **ESC/POS** (USB / serial / network) → **HTML** (Electron `webContents.print()`) → **PDF** (`<userData>/receipts/INV-XXXXXX.pdf`).
 
-1. **ESC/POS** to a thermal printer (USB, serial, or network) — the primary path.
-2. **HTML** via Electron's `webContents.print()` — fallback when ESC/POS is unavailable.
-3. **PDF** to `<userData>/receipts/INV-XXXXXX.pdf` — last-resort fallback if both above fail.
-
-To configure the printer:
-
-1. Open **Settings → Printer** (Admin only).
-2. Choose the connection kind: **USB**, **Serial**, or **Network**.
-3. Enter the target:
-   - USB: the device path or printer name (e.g. `/dev/usb/lp0` on Linux, the printer name on Windows).
-   - Serial: the serial port (e.g. `COM3` on Windows, `/dev/ttyUSB0` on Linux).
-   - Network: `host:port` (e.g. `192.168.1.50:9100`).
-4. Click **Test print** to verify. A short test receipt is sent through the chain.
-5. Save.
-
-Printing happens after the sale is committed to the database. A jammed or offline printer never causes lost sales — the chain falls through to HTML or PDF and the sale stays committed.
+Configure under **Printer settings** (Admin only): choose the connection kind, enter the target (USB device/printer name, serial port like `COM3`, or `host:port` like `192.168.1.50:9100`), and click **Test print**. Printing happens after the sale is committed, so an offline printer never costs a sale.
 
 ## Troubleshooting
 
-### Printer is offline or test print fails
-
-- Verify the printer is powered on and the cable or network connection is live.
-- Confirm the connection kind and target match exactly. For network printers, ping `host` first to confirm reachability.
-- The receipt for the most recent sale is still in `<userData>/receipts/INV-XXXXXX.pdf` if the chain fell through to PDF — open it and reprint manually if needed.
-- Check `<userData>/logs/` for the printer adapter error message.
-- For USB printers on Linux, confirm your user has read/write permission on the device path (e.g. `lp` group membership).
-
-### "integrity_check failure" prompt on launch
-
-This happens when SQLite's `PRAGMA integrity_check` reports corruption on startup. The app refuses to open the main window until the database is healthy. You will see a recovery prompt with two choices:
-
-- **Restore from latest snapshot** — the app finds the most recent `shop-YYYY-MM-DD.db` in `<userData>/backups/`, copies it over `shop.db`, replays journal entries newer than the snapshot, and continues. This is the recommended choice.
-- **Cancel** — the app exits without making changes. Use this if you want to inspect `shop.db` manually before letting the app touch it.
-
-If recovery from the latest snapshot also fails, try an older snapshot from `<userData>/backups/` by manually copying it over `<userData>/shop.db` while the app is closed, then relaunching.
-
-### Migration failure on launch
-
-If `prisma migrate deploy` fails on the migration progress screen, the app shows the migration name and the error and offers the same recovery flow as the integrity failure path. The most common cause is a corrupted database; restoring from the latest snapshot resolves it.
-
-### "Initial Admin Setup" screen appears again unexpectedly
-
-The setup screen only appears when no Admin user exists in `users`. If it reappears after you have already created one, your `shop.db` was likely replaced or wiped. Restore from a snapshot in `<userData>/backups/` before creating a new Admin to avoid losing the rest of your data.
-
-## Runtime non-prerequisites
-
-The application is fully self-contained. The only operating-system-level prerequisite is the supported desktop OS itself. Specifically, the target machine does **not** need any of the following:
-
-- **No Node.js installation.** The Electron runtime is bundled inside the installer.
-- **No Prisma CLI.** The Prisma client and migration engine ship inside the app; migrations run via the bundled `prisma migrate deploy` invocation, not a system-installed CLI.
-- **No SQLite CLI or DB Browser.** The SQLite engine is the `better-sqlite3` native binary bundled in the app's resources. There is no `sqlite3` executable involved.
-- **No ODBC drivers.** Nothing connects through ODBC.
-- **No system services.** No background daemon, no Windows service, no `launchd` agent, no `systemd` unit. The app is a normal desktop application.
-- **No internet connection.** Every V1 module operates fully offline. There are no outbound network calls for license checks, telemetry, updates, or feature gates.
-
-If your machine has a supported desktop OS and enough disk space for the installer plus the database, that is enough.
+- **Printer offline / test print fails** — verify power and connection, confirm the kind and target, ping network printers first, and check `<userData>/logs/`. The latest receipt may already be a PDF in `<userData>/receipts/`.
+- **`integrity_check` failure on launch** — the app blocks the main window and offers recovery. Choose **Restore from latest snapshot** (recommended), or **Cancel** to inspect `shop.db` manually. If the latest snapshot also fails, copy an older one from `<userData>/backups/` over `<userData>/shop.db` while the app is closed.
+- **Migration failure** — the app shows the migration name and error and offers the same recovery flow; restoring from the latest snapshot usually resolves it.
+- **Setup screen reappears** — it only shows when no Admin exists. If it returns, `shop.db` was likely replaced or wiped; restore from a snapshot before creating a new Admin.
 
 ## For developers
 
-The instructions above are for end users. The instructions below are for working on the source.
+### Prerequisites
 
-### Prerequisites for development
+- Node.js 20 LTS (see `.nvmrc`), npm 10+
+- Native build tools (VS Build Tools on Windows, Xcode CLT on macOS, `build-essential` on Linux)
 
-- Node.js 20 LTS (see `.nvmrc`)
-- npm 10+
-- Build tools for native modules on your OS (Visual Studio Build Tools on Windows, Xcode Command Line Tools on macOS, `build-essential` on Linux)
-
-### Clone and install
+### Clone, install, develop
 
 ```bash
-git clone <repo-url> core-retail-erp
-cd core-retail-erp
+git clone https://github.com/shahriar-ahmed-seam/Somokolon-ERP.git somokolon-erp
+cd somokolon-erp
 npm install
-```
-
-`npm install` runs `electron-builder`'s rebuild step against `better-sqlite3` and the Prisma engines for your local OS and Electron version.
-
-### Develop
-
-```bash
 npm run dev
 ```
 
-Starts the renderer dev server, builds main and preload, and launches Electron with hot reload.
-
-### Database tasks
+### Common tasks
 
 ```bash
-npm run prisma:generate   # regenerate Prisma client
-npm run prisma:format     # format prisma/schema.prisma
-npm run prisma:seed       # seed roles + default settings into a fresh DB
-npm run db:template       # rebuild resources/shop.db.template (used by the installer)
-```
+npm run typecheck         # type-check main, preload, renderer
+npm run lint              # ESLint
+npm run build             # dist/main, dist/preload, dist/renderer
+npm run prisma:seed       # seed roles + default settings
+npm run db:template       # rebuild resources/shop.db.template
 
-### Build
-
-```bash
-npm run typecheck   # type-check main, preload, renderer projects
-npm run lint        # ESLint
-npm run build       # produce dist/main, dist/preload, dist/renderer
-```
-
-### Package installers
-
-```bash
-npm run dist          # all targets configured for the current host OS
-npm run dist:win      # Windows NSIS .exe
-npm run dist:mac      # macOS DMG (x64 + arm64)
-npm run dist:linux    # Linux AppImage
-```
-
-Output lands in `release/`. Because `better-sqlite3` is a native module, each installer must be produced on its target OS so the bundled binary matches the runtime ABI.
-
-### Test
-
-```bash
-npm test                  # all tiers (unit + integration + property + e2e)
+npm test                  # unit + integration + property + e2e
 npm run test:unit         # Vitest unit
 npm run test:integration  # Vitest integration (real SQLite via Prisma)
 npm run test:property     # Vitest + fast-check property suite
-npm run test:e2e          # Playwright against the packaged Electron app
-```
+npm run test:e2e          # Playwright against the packaged app
 
-The full pre-release pipeline is:
-
-```bash
+npm run dist:win          # Windows NSIS .exe   (output in release/)
+npm run dist:mac          # macOS DMG (x64 + arm64)
+npm run dist:linux        # Linux AppImage
 npm run build:full        # typecheck + lint + unit + build + dist
 ```
 
-## Architecture and design
+Because `better-sqlite3` is a native module, each installer must be produced on its target OS so the bundled binary matches the runtime ABI.
 
-The full design and requirements specifications live under `.kiro/specs/core-retail-erp/`:
+## Architecture
 
-- `requirements.md` — V1 acceptance criteria.
-- `design.md` — architecture, transaction boundaries, schema, error envelope, RBAC matrix, pagination, backup and recovery flows, formal correctness properties.
-- `tasks.md` — implementation plan, phase by phase.
+Full specifications live under `.kiro/specs/core-retail-erp/` (`requirements.md`, `design.md`, `tasks.md`). The four decisions everything hangs from:
 
-The four architectural decisions everything else hangs from:
+1. **Single-writer main process** — the renderer never touches SQLite directly; every call goes through a typed IPC contract with auth, RBAC, and audit middleware.
+2. **One transaction per business operation** — sales and purchases each commit as one Prisma `$transaction` covering parent row, line items, payments, inventory movements, and journal entry.
+3. **Ledger-of-record for inventory** — `inventory_movements` is the truth; `inventory.on_hand` is a cache that equals the sum of deltas at every commit boundary.
+4. **Append-only journals** — `journal_entries` and `audit_logs` are written but never updated or deleted. Recovery is "restore latest snapshot, replay journal forward."
 
-1. **Single-writer main process.** The renderer never touches SQLite directly; every cross-process call goes through a typed IPC contract with auth, RBAC, and audit middleware.
-2. **One transaction per business operation.** Sales and purchases each commit as one Prisma `$transaction` covering the parent row, line items, payments, inventory movements, and journal entry.
-3. **Ledger-of-record for inventory.** `inventory_movements` is the source of truth; `inventory.on_hand` is a cache that must equal the sum of deltas at every commit boundary.
-4. **Append-only journals.** `journal_entries` and `audit_logs` are written but never updated or deleted. Recovery is "restore latest snapshot, replay journal forward."
+### Tech stack
+
+Electron · React 19 · TypeScript 5 · Vite / electron-vite · SQLite (WAL) via Prisma 6 + better-sqlite3 · Vitest + fast-check + Playwright · ESLint + Prettier · electron-builder.
 
 ## License
 
 TBD.
+
+---
+
+<div align="center">
+<sub>সমকলন · Somokolon — built for the Bangladeshi retail counter.</sub>
+</div>
+
+<!--
+GitHub repository description:
+সমকলন · Somokolon — a bilingual (Bangla + English), offline-first desktop retail ERP for Bangladeshi shops. POS, inventory ledger, purchasing, reports, and local backups in one self-contained installer.
+
+GitHub topics / tags:
+erp, retail, point-of-sale, pos, inventory-management, electron, react, typescript, sqlite, prisma, bangladesh, bangla, bilingual, offline-first, desktop-app, small-business
+-->
