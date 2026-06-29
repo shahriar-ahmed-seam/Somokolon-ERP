@@ -237,6 +237,7 @@ export function PurchasesListPage(): ReactElement {
 // ---------------------------------------------------------------------------
 
 function PurchasesTableHeader(): ReactElement {
+  const t = useT();
   return (
     <div
       role="row"
@@ -253,11 +254,11 @@ function PurchasesTableHeader(): ReactElement {
         background: 'var(--color-surface)',
       }}
     >
-      <span>Created</span>
-      <span>Supplier</span>
+      <span>{t('common.created')}</span>
+      <span>{t('purchases.supplier')}</span>
       <span>Invoice #</span>
-      <span style={{ textAlign: 'right' }}>Items</span>
-      <span style={{ textAlign: 'right' }}>Total</span>
+      <span style={{ textAlign: 'right' }}>{t('purchases.items')}</span>
+      <span style={{ textAlign: 'right' }}>{t('common.total')}</span>
     </div>
   );
 }
@@ -319,6 +320,7 @@ function SupplierTypeahead({
   isSearching,
   onSelect,
 }: SupplierTypeaheadProps): ReactElement {
+  const t = useT();
   const showResults = query.trim().length > 0;
   return (
     <div>
@@ -327,7 +329,7 @@ function SupplierTypeahead({
         data-testid="purchases-supplier-search"
         type="search"
         autoComplete="off"
-        placeholder="Search suppliers by name"
+        placeholder={t('purchases.searchSuppliers')}
         value={query}
         onChange={(e) => {
           onQueryChange(e.target.value);
@@ -352,7 +354,7 @@ function SupplierTypeahead({
               data-testid="purchases-supplier-results-loading"
               style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
-              Searching…
+              {t('common.searching')}
             </li>
           ) : null}
           {!isSearching && results.length === 0 ? (
@@ -360,7 +362,7 @@ function SupplierTypeahead({
               data-testid="purchases-supplier-results-empty"
               style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
-              No matching suppliers.
+              {t('purchases.noMatchingSuppliers')}
             </li>
           ) : null}
           {results.map((s) => (
@@ -397,6 +399,7 @@ function SelectedSupplierCard({
   supplier,
   onClear,
 }: SelectedSupplierCardProps): ReactElement {
+  const t = useT();
   return (
     <div
       data-testid="purchases-supplier-selected"
@@ -426,7 +429,7 @@ function SelectedSupplierCard({
         onClick={onClear}
         data-testid="purchases-supplier-clear"
       >
-        Change
+        {t('common.change')}
       </Button>
     </div>
   );

@@ -435,7 +435,7 @@ export function PurchaseCreatePage(
               onClick={addLine}
               data-testid="purchase-create-add-line"
             >
-              Add line
+              {t('purchases.addLine')}
             </Button>
           </header>
 
@@ -519,7 +519,7 @@ export function PurchaseCreatePage(
             loading={submitting}
             data-testid="purchase-create-submit"
           >
-            {submitting ? t('common.saving') : 'Save purchase'}
+            {submitting ? t('common.saving') : t('purchases.save')}
           </Button>
         </footer>
 
@@ -546,7 +546,7 @@ export function PurchaseCreatePage(
             className="alert alert--success"
             style={{ marginTop: 'var(--space-4)' }}
           >
-            <span className="alert__title">Purchase recorded</span>
+            <span className="alert__title">{t('purchases.recorded')}</span>
             <span>
               Purchase ID:{' '}
               <span data-testid="purchase-create-success-id">{success.purchaseId}</span>
@@ -581,6 +581,7 @@ function SupplierTypeahead({
   onSelect,
   error,
 }: SupplierTypeaheadProps): ReactElement {
+  const t = useT();
   const errorId = error !== null ? `${inputId}-error` : undefined;
   const showResults = query.trim().length > 0;
   return (
@@ -590,7 +591,7 @@ function SupplierTypeahead({
         data-testid="purchase-create-supplier-search"
         type="search"
         autoComplete="off"
-        placeholder="Search suppliers by name"
+        placeholder={t('purchases.searchSuppliers')}
         value={query}
         invalid={error !== null}
         onChange={(e) => {
@@ -626,7 +627,7 @@ function SupplierTypeahead({
               data-testid="purchase-create-supplier-results-loading"
               style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
-              Searching…
+              {t('common.searching')}
             </li>
           ) : null}
           {!isSearching && results.length === 0 ? (
@@ -634,7 +635,7 @@ function SupplierTypeahead({
               data-testid="purchase-create-supplier-results-empty"
               style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
-              No matching suppliers.
+              {t('purchases.noMatchingSuppliers')}
             </li>
           ) : null}
           {results.map((s) => (
@@ -671,6 +672,7 @@ function SelectedSupplierCard({
   supplier,
   onClear,
 }: SelectedSupplierCardProps): ReactElement {
+  const t = useT();
   return (
     <div
       data-testid="purchase-create-supplier-selected"
@@ -700,7 +702,7 @@ function SelectedSupplierCard({
         onClick={onClear}
         data-testid="purchase-create-supplier-clear"
       >
-        Change
+        {t('common.change')}
       </Button>
     </div>
   );
@@ -724,12 +726,13 @@ interface PurchaseLineRowProps {
 }
 
 function LineTableHeader(): ReactElement {
+  const t = useT();
   return (
     <tr data-testid="purchase-create-lines-header">
-      <th>Product</th>
+      <th>{t('inventory.product')}</th>
       <th className="table__num">Quantity</th>
-      <th className="table__num">Unit buy price</th>
-      <th className="table__num">Line total</th>
+      <th className="table__num">{t('purchases.colUnitBuyPrice')}</th>
+      <th className="table__num">{t('purchases.colLineTotal')}</th>
       <th aria-hidden="true" />
     </tr>
   );
@@ -851,12 +854,12 @@ function PurchaseLineRow({
               >
                 {isSearching && results.length === 0 ? (
                   <li style={{ padding: 'var(--space-2) var(--space-2)', color: 'var(--color-muted)' }}>
-                    Searching…
+                    {t('common.searching')}
                   </li>
                 ) : null}
                 {!isSearching && results.length === 0 ? (
                   <li style={{ padding: 'var(--space-2) var(--space-2)', color: 'var(--color-muted)' }}>
-                    No matching products.
+                    {t('common.noMatchingProducts')}
                   </li>
                 ) : null}
                 {results.map((p) => (

@@ -161,7 +161,7 @@ function AuditLogPageInner(): ReactElement {
           marginBottom: 'var(--space-4)',
         }}
       >
-        <Field label="Action type" htmlFor="audit-action-type">
+        <Field label={t('audit.actionType')} htmlFor="audit-action-type">
           <Select
             id="audit-action-type"
             data-testid="audit-action-type"
@@ -171,7 +171,7 @@ function AuditLogPageInner(): ReactElement {
               setActionType(v === '' ? '' : (v as AuditActionType));
             }}
           >
-            <option value="">All actions</option>
+            <option value="">{t('audit.allActions')}</option>
             {ACTION_TYPE_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
@@ -180,7 +180,7 @@ function AuditLogPageInner(): ReactElement {
           </Select>
         </Field>
 
-        <Field label="User ID" htmlFor="audit-user-id">
+        <Field label={t('audit.userId')} htmlFor="audit-user-id">
           <Input
             id="audit-user-id"
             data-testid="audit-user-id"
@@ -189,7 +189,7 @@ function AuditLogPageInner(): ReactElement {
             onChange={(e: ChangeEvent<HTMLInputElement>) => {
               setUserIdInput(e.target.value);
             }}
-            placeholder="exact match"
+            placeholder={t('audit.userIdPlaceholder')}
           />
         </Field>
 
@@ -256,11 +256,11 @@ function AuditTableHeader(): ReactElement {
         borderBottom: '1px solid var(--color-border)',
       }}
     >
-      <span>Timestamp</span>
+      <span>{t('common.timestamp')}</span>
       <span>{t('audit.action')}</span>
       <span>{t('audit.entity')}</span>
       <span>{t('audit.user')}</span>
-      <span>Summary</span>
+      <span>{t('common.summary')}</span>
     </div>
   );
 }

@@ -383,6 +383,7 @@ function ProductTypeahead({
   onSelect,
   error,
 }: ProductTypeaheadProps): ReactElement {
+  const t = useT();
   const errorId = error !== null ? `${inputId}-error` : undefined;
   const showResults = query.trim().length > 0;
   return (
@@ -392,7 +393,7 @@ function ProductTypeahead({
         data-testid="adjust-product-search"
         type="search"
         autoComplete="off"
-        placeholder="Search by name or SKU"
+        placeholder={t('common.productSearchPlaceholder')}
         value={query}
         invalid={error !== null}
         onChange={(e) => {
@@ -431,7 +432,7 @@ function ProductTypeahead({
               data-testid="adjust-product-results-loading"
               style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
-              Searching…
+              {t('common.searching')}
             </li>
           ) : null}
           {!isSearching && results.length === 0 ? (
@@ -439,7 +440,7 @@ function ProductTypeahead({
               data-testid="adjust-product-results-empty"
               style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
-              No matching products.
+              {t('common.noMatchingProducts')}
             </li>
           ) : null}
           {results.map((p) => (
@@ -478,6 +479,7 @@ function SelectedProductCard({
   product,
   onClear,
 }: SelectedProductCardProps): ReactElement {
+  const t = useT();
   return (
     <div
       data-testid="adjust-selected-product"
@@ -503,7 +505,7 @@ function SelectedProductCard({
         onClick={onClear}
         data-testid="adjust-selected-product-clear"
       >
-        Change
+        {t('common.change')}
       </Button>
     </div>
   );

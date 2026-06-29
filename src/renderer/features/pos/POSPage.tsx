@@ -1904,7 +1904,7 @@ function CustomerAttach({
                   data-testid="pos-customer-results-empty"
                   style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
                 >
-                  No matching customers.
+                  {t('pos.noCustomers')}
                 </li>
               ) : null}
               {results.map((c) => (
@@ -2010,7 +2010,7 @@ function CustomerAttach({
               disabled={createSubmitting}
               style={{ flex: 1 }}
             >
-              {createSubmitting ? 'Creating…' : 'Create & attach'}
+              {createSubmitting ? t('common.creating') : t('pos.createAttach')}
             </Button>
             <Button
               type="button"

@@ -148,6 +148,15 @@ function MovementsBrowserPageInner({
   const t = useT();
   const idPrefix = useId();
 
+  // Map each movement-type value to its i18n label key. Kept local to the
+  // rendering component (not the module-level options constant).
+  const movementTypeLabelKey = {
+    sale: 'inventory.typeSale',
+    purchase: 'inventory.typePurchase',
+    adjustment: 'inventory.typeAdjustment',
+    return: 'inventory.typeReturn',
+  } as const;
+
   // ----- Filter state ----------------------------------------------------
   const [selectedProduct, setSelectedProduct] = useState<ProductDTO | null>(null);
   const [movementType, setMovementType] = useState<'' | MovementType>('');
@@ -301,10 +310,10 @@ function MovementsBrowserPageInner({
               setMovementType(e.target.value as '' | MovementType);
             }}
           >
-            <option value="">All types</option>
+            <option value="">{t('inventory.allTypes')}</option>
             {MOVEMENT_TYPE_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
-                {opt.label}
+                {t(movementTypeLabelKey[opt.value])}
               </option>
             ))}
           </Select>
@@ -376,9 +385,9 @@ function MovementsTableHeader(): ReactElement {
       <span>{t('inventory.timestamp')}</span>
       <span>{t('inventory.product')}</span>
       <span>{t('inventory.type')}</span>
-      <span style={{ textAlign: 'right' }}>Qty</span>
-      <span>User</span>
-      <span>Reference</span>
+      <span style={{ textAlign: 'right' }}>{t('common.qty')}</span>
+      <span>{t('common.user')}</span>
+      <span>{t('common.reference')}</span>
     </div>
   );
 }
@@ -490,6 +499,7 @@ function ProductTypeahead({
   isSearching,
   onSelect,
 }: ProductTypeaheadProps): ReactElement {
+  const t = useT();
   const showResults = query.trim().length > 0;
   return (
     <div>
@@ -498,7 +508,7 @@ function ProductTypeahead({
         data-testid="movements-product-search"
         type="search"
         autoComplete="off"
-        placeholder="Search by name or SKU"
+        placeholder={t('common.productSearchPlaceholder')}
         value={query}
         onChange={(e) => {
           onQueryChange(e.target.value);
@@ -523,7 +533,7 @@ function ProductTypeahead({
               data-testid="movements-product-results-loading"
               style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
-              Searching…
+              {t('common.searching')}
             </li>
           ) : null}
           {!isSearching && results.length === 0 ? (
@@ -531,7 +541,7 @@ function ProductTypeahead({
               data-testid="movements-product-results-empty"
               style={{ padding: 'var(--space-2) var(--space-3)', color: 'var(--color-muted)' }}
             >
-              No matching products.
+              {t('common.noMatchingProducts')}
             </li>
           ) : null}
           {results.map((p) => (
@@ -570,6 +580,7 @@ function SelectedProductCard({
   product,
   onClear,
 }: SelectedProductCardProps): ReactElement {
+  const t = useT();
   return (
     <div
       data-testid="movements-selected-product"
@@ -597,7 +608,7 @@ function SelectedProductCard({
         onClick={onClear}
         data-testid="movements-selected-product-clear"
       >
-        Change
+        {t('common.change')}
       </Button>
     </div>
   );
@@ -608,9 +619,10 @@ function SelectedProductCard({
 // ---------------------------------------------------------------------------
 
 function MovementsEmpty(): ReactElement {
+  const t = useT();
   return (
     <div data-testid="movements-empty">
-      <EmptyState title="No movements match the current filters." />
+      <EmptyState title={t('inventory.movementsEmpty')} />
     </div>
   );
 }

@@ -235,6 +235,55 @@ export const en = {
   'settings.target': 'Target',
   'settings.testPrint': 'Test print',
 
+  // Shared table / filter / typeahead copy
+  'common.address': 'Address',
+  'common.created': 'Created',
+  'common.change': 'Change',
+  'common.searching': 'Searching…',
+  'common.noMatchingProducts': 'No matching products.',
+  'common.productSearchPlaceholder': 'Search by name or SKU',
+  'common.onHand': 'On hand',
+  'common.user': 'User',
+  'common.qty': 'Qty',
+  'common.reference': 'Reference',
+  'common.invoice': 'Invoice',
+  'common.cashier': 'Cashier',
+  'common.timestamp': 'Timestamp',
+  'common.summary': 'Summary',
+  'common.file': 'File',
+  'common.creating': 'Creating…',
+
+  // Products
+  'products.allCategories': 'All categories',
+  'products.selectCategory': 'Select a category…',
+
+  // Inventory
+  'inventory.allTypes': 'All types',
+  'inventory.typeSale': 'Sale',
+  'inventory.typePurchase': 'Purchase',
+  'inventory.typeAdjustment': 'Adjustment',
+  'inventory.typeReturn': 'Return',
+  'inventory.movementsEmpty': 'No movements match the current filters.',
+
+  // Purchases
+  'purchases.addLine': 'Add line',
+  'purchases.save': 'Save purchase',
+  'purchases.colUnitBuyPrice': 'Unit buy price',
+  'purchases.colLineTotal': 'Line total',
+  'purchases.recorded': 'Purchase recorded',
+  'purchases.noMatchingSuppliers': 'No matching suppliers.',
+  'purchases.searchSuppliers': 'Search suppliers by name',
+
+  // Audit
+  'audit.actionType': 'Action type',
+  'audit.userId': 'User ID',
+  'audit.allActions': 'All actions',
+  'audit.userIdPlaceholder': 'exact match',
+
+  // POS extras
+  'pos.createAttach': 'Create & attach',
+  'pos.noCustomers': 'No matching customers.',
+
   // Errors
   'error.forbidden': 'You do not have permission to perform this action.',
   'error.generic': 'Something went wrong.',
@@ -459,6 +508,49 @@ export const bn: Record<MessageKey, string> = {
   'settings.connection': 'সংযোগ',
   'settings.target': 'টার্গেট',
   'settings.testPrint': 'টেস্ট প্রিন্ট',
+
+  'common.address': 'ঠিকানা',
+  'common.created': 'তৈরি',
+  'common.change': 'পরিবর্তন',
+  'common.searching': 'খোঁজা হচ্ছে…',
+  'common.noMatchingProducts': 'কোনো পণ্য মেলেনি।',
+  'common.productSearchPlaceholder': 'নাম বা SKU দিয়ে খুঁজুন',
+  'common.onHand': 'মজুদ',
+  'common.user': 'ব্যবহারকারী',
+  'common.qty': 'পরিমাণ',
+  'common.reference': 'রেফারেন্স',
+  'common.invoice': 'চালান',
+  'common.cashier': 'ক্যাশিয়ার',
+  'common.timestamp': 'সময়',
+  'common.summary': 'সারাংশ',
+  'common.file': 'ফাইল',
+  'common.creating': 'তৈরি হচ্ছে…',
+
+  'products.allCategories': 'সব ক্যাটাগরি',
+  'products.selectCategory': 'একটি ক্যাটাগরি বাছুন…',
+
+  'inventory.allTypes': 'সব ধরন',
+  'inventory.typeSale': 'বিক্রয়',
+  'inventory.typePurchase': 'ক্রয়',
+  'inventory.typeAdjustment': 'সমন্বয়',
+  'inventory.typeReturn': 'ফেরত',
+  'inventory.movementsEmpty': 'বর্তমান ফিল্টারে কোনো চলাচল নেই।',
+
+  'purchases.addLine': 'লাইন যোগ',
+  'purchases.save': 'ক্রয় সংরক্ষণ',
+  'purchases.colUnitBuyPrice': 'একক ক্রয় মূল্য',
+  'purchases.colLineTotal': 'লাইন মোট',
+  'purchases.recorded': 'ক্রয় রেকর্ড হয়েছে',
+  'purchases.noMatchingSuppliers': 'কোনো সরবরাহকারী মেলেনি।',
+  'purchases.searchSuppliers': 'নাম দিয়ে সরবরাহকারী খুঁজুন',
+
+  'audit.actionType': 'কার্যক্রমের ধরন',
+  'audit.userId': 'ব্যবহারকারী আইডি',
+  'audit.allActions': 'সব কার্যক্রম',
+  'audit.userIdPlaceholder': 'হুবহু মিল',
+
+  'pos.createAttach': 'তৈরি ও সংযুক্ত',
+  'pos.noCustomers': 'কোনো ক্রেতা মেলেনি।',
 
   'error.forbidden': 'এই কাজ করার অনুমতি আপনার নেই।',
   'error.generic': 'কিছু একটা সমস্যা হয়েছে।',

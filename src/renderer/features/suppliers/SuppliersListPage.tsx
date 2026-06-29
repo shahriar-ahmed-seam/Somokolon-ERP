@@ -169,7 +169,7 @@ function SuppliersTableHeader(): ReactElement {
     >
       <span>{t('common.name')}</span>
       <span>{t('common.phone')}</span>
-      <span>Address</span>
+      <span>{t('common.address')}</span>
       <span style={{ textAlign: 'right' }}>{t('common.actions')}</span>
     </div>
   );

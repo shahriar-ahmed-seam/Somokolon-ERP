@@ -176,7 +176,7 @@ export function SupplierDetailPage({
           <dd style={{ margin: 0 }} data-testid="supplier-detail-phone">
             {supplier.phone ?? '—'}
           </dd>
-          <dt style={{ color: 'var(--color-muted)' }}>Address</dt>
+          <dt style={{ color: 'var(--color-muted)' }}>{t('common.address')}</dt>
           <dd style={{ margin: 0 }} data-testid="supplier-detail-address">
             {supplier.address ?? '—'}
           </dd>

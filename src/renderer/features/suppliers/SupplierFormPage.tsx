@@ -205,7 +205,7 @@ export function SupplierFormPage({
 
           <FormField
             id={`${idPrefix}-address`}
-            label="Address"
+            label={t('common.address')}
             optionalText={t('common.optional')}
             optional
             value={state.address}

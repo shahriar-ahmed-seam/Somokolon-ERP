@@ -159,7 +159,7 @@ export function ProductsListPage(): ReactElement {
                 setCategoryId(e.target.value);
               }}
             >
-              <option value="">All categories</option>
+              <option value="">{t('products.allCategories')}</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -229,7 +229,7 @@ function ProductTableHeader(): ReactElement {
       <span>{t('common.name')}</span>
       <span>{t('products.category')}</span>
       <span style={{ textAlign: 'right' }}>{t('products.sellPrice')}</span>
-      <span style={{ textAlign: 'right' }}>On hand</span>
+      <span style={{ textAlign: 'right' }}>{t('common.onHand')}</span>
     </div>
   );
 }

@@ -256,7 +256,7 @@ function BackupPageInner(): ReactElement {
           <table data-testid="backup-list" className="table">
             <thead>
               <tr>
-                <th>File</th>
+                <th>{t('common.file')}</th>
                 <th>{t('backup.takenAt')}</th>
                 <th>{t('backup.size')}</th>
                 <th>{t('common.actions')}</th>

@@ -206,7 +206,7 @@ function CustomersTableHeader(): ReactElement {
     >
       <span>{t('common.name')}</span>
       <span>{t('common.phone')}</span>
-      <span>Created</span>
+      <span>{t('common.created')}</span>
       <span style={{ textAlign: 'right' }}>{t('common.actions')}</span>
     </div>
   );

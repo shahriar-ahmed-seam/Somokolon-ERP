@@ -188,7 +188,7 @@ export function CustomerDetailPage({
           <dd style={{ margin: 0 }} data-testid="customer-detail-phone">
             {customer.phone ?? '—'}
           </dd>
-          <dt style={{ color: 'var(--color-muted)' }}>Created</dt>
+          <dt style={{ color: 'var(--color-muted)' }}>{t('common.created')}</dt>
           <dd
             style={{ margin: 0 }}
             data-testid="customer-detail-created"
@@ -276,8 +276,8 @@ function SaleHistoryTable({ rows }: SaleHistoryTableProps): ReactElement {
         }}
       >
         <span>{t('common.date')}</span>
-        <span>Invoice</span>
-        <span>Cashier</span>
+        <span>{t('common.invoice')}</span>
+        <span>{t('common.cashier')}</span>
         <span style={{ textAlign: 'right' }}>{t('common.total')}</span>
       </div>
       {rows.map((r) => (

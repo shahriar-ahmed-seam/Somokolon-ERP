@@ -183,7 +183,7 @@ function LowStockTableHeader(): ReactElement {
     >
       <span>{t('products.sku')}</span>
       <span>{t('common.name')}</span>
-      <span style={{ textAlign: 'right' }}>On hand</span>
+      <span style={{ textAlign: 'right' }}>{t('common.onHand')}</span>
       <span style={{ textAlign: 'right' }}>{t('products.reorderLevel')}</span>
     </div>
   );
